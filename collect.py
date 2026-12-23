@@ -12,7 +12,7 @@ env: PLATFORM(grip|moru|clickmate), URL(선택), MAX_MINUTES(기본 330),
 """
 import base64, csv, io, json, os, re, subprocess, sys, time, datetime as dt
 from pathlib import Path
-from PIL import Image, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 from playwright.sync_api import sync_playwright
 
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -182,6 +182,29 @@ def sharp(img):
     return ImageStat.Stat(g.filter(ImageFilter.FIND_EDGES)).var[0]
 
 
+def thumb(img):
+    """배경 비교용 작은 흑백 사진"""
+    return img.convert("L").resize((36, 64))
+
+
+def background(frames):
+    """카메라가 고정이라 여러 장면의 칸별 중간값 = 사람·상품 없는 빈 배경"""
+    th = [f[3] for f in frames[:: max(1, len(frames) // 60)]][-60:]
+    if len(th) < 5:
+        return None
+    cols = [sorted(px) for px in zip(*(t.getdata() for t in th))]
+    bg = Image.new("L", th[0].size)
+    bg.putdata([c[len(c) // 2] for c in cols])
+    return bg
+
+
+def busy(t, bg):
+    """가운데 아래(상품을 들어 보이는 곳)가 빈 배경과 얼마나 다른지"""
+    w, h = t.size
+    box = (w // 6, h // 4, w - w // 6, h)
+    return ImageStat.Stat(ImageChops.difference(t.crop(box), bg.crop(box))).mean[0]
+
+
 # ---------- 결과 쓰기 ----------
 def tc(sec):
     if sec is None:
@@ -191,17 +214,25 @@ def tc(sec):
 
 
 def build(rows, frames, meta):
-    """rows: [{ts,name,price,code}], frames: [(ts, path, sharp)] → 상품목록.csv + 이미지/"""
+    """rows: [{ts,name,price,code}], frames: [(ts, path, sharp, thumb)] → 상품목록.csv + 이미지/"""
     d = WORK / "out" / DATE / HOST
     img = d / "이미지"
     img.mkdir(parents=True, exist_ok=True)
     now = time.time()
+    bg = background(frames)
     out = []
     for i, r in enumerate(rows):
         end = rows[i + 1]["ts"] if i + 1 < len(rows) else now
         # 판매자가 다음 상품을 카드보다 먼저 들어 보이므로 구간 끝 30%(최대 15초)는 뺀다
         a, b = r["ts"] - PRE, min(end - min(15, 0.3 * (end - r["ts"])), r["ts"] + SPAN)
-        cand = sorted((f for f in frames if a <= f[0] <= b), key=lambda f: -f[2])
+        cand = [f for f in frames if a <= f[0] <= b]
+        if bg is not None and cand:
+            # 빈 배경과 거의 같은 장면(사람·상품 없음)은 선명해도 뺀다
+            sc = {id(f): busy(f[3], bg) for f in cand}
+            cut = max(12, sorted(sc.values())[len(cand) // 3])
+            full = [f for f in cand if sc[id(f)] >= cut]
+            cand = full or cand
+        cand.sort(key=lambda f: -f[2])
         pick = []
         for f in cand:
             if all(abs(f[0] - p[0]) >= 8 for p in pick):
@@ -312,7 +343,7 @@ def main():
                         vids[0].screenshot(path=str(p), type="jpeg", quality=85)
                 if p.exists():
                     im = Image.open(p)
-                    frames.append((t0, str(p), sharp(im)))
+                    frames.append((t0, str(p), sharp(im), thumb(im)))
                 # 끝났는지
                 if st["ended"]:
                     log("방송 종료 문구 확인")
