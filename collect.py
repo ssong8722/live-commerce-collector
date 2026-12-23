@@ -221,7 +221,7 @@ def same_item(a, b):
     n = 0
     while n < min(len(a), len(b)) and a[n] == b[n]:
         n += 1
-    return n >= 6 and n >= 0.6 * min(len(a), len(b))
+    return n >= 6 and n >= 0.85 * min(len(a), len(b))
 
 
 def sharp(img):
