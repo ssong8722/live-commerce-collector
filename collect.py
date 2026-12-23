@@ -59,6 +59,15 @@ JS_READ = r"""() => {
     if (name) out.push({name, price, code: T(e.querySelector('.leading-none'))});
   }
   if (out.length) return out;
+  // 모루라이브: 스킬(watcher_start.js)과 같은 방식. 카드 상자(zt3tmm5)를 버튼 없이 바로 읽는다
+  // (선물 0원 카드는 '구매하기' 버튼이 없어 버튼으로 찾으면 빠졌다)
+  const mc = [...document.querySelectorAll('div[class*="zt3tmm5"]')].filter(e => e.getBoundingClientRect().height);
+  if (mc.length === 1) {
+    const t = [...mc[0].querySelectorAll('span')].map(s => s.textContent.trim()).filter(Boolean);
+    const price = t.find(x => PR.test(x)) || '', code = t.find(x => /^\d{1,6}$/.test(x)) || '';
+    const name = t.find(x => x !== price && x !== code) || '';
+    if (name) return [{name, price: price.replace(/\s+/g, ''), code}];
+  }
   // 모루라이브·클릭메이트 등: '구매하기'·'상품 보기' 버튼을 품은 카드 (채팅 영역은 뺀다)
   const btns = [...document.querySelectorAll('button,a,span,div')]
     .filter(b => /^(구매하기|상품 보기|상품보기|품절)$/.test((b.textContent||'').trim()))
