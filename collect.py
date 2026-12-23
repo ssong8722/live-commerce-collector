@@ -223,7 +223,7 @@ def tc(sec):
 
 
 def build(rows, frames, meta):
-    """rows: [{ts,name,price,code}], frames: [(ts, path, sharp, thumb)] → 상품목록.csv + 이미지/"""
+    """rows: [{ts,cards:[{name,price,code}]}], frames: [(ts, path, sharp, thumb)] → 상품목록.csv + 이미지/"""
     d = WORK / "out" / DATE / HOST
     img = d / "이미지"
     img.mkdir(parents=True, exist_ok=True)
@@ -259,7 +259,8 @@ def build(rows, frames, meta):
                 pick = choose(12, 2) or pick
         else:
             pick = choose(0, 8)
-        safe = re.sub(r'[\\/:*?"<>|★]+', " ", r["name"]).strip()[:40]
+        cs = r["cards"]
+        safe = re.sub(r'[\\/:*?"<>|★]+', " ", cs[0]["name"]).strip()[:40]
         names = []
         for k, f in enumerate(pick):
             fn = f"{i + 1:02d}_{safe}" + (f"_캡처{k}" if k else "") + ".jpg"
@@ -268,8 +269,9 @@ def build(rows, frames, meta):
         vt = (r["ts"] - meta["bstart_ts"]) if meta.get("bstart_ts") else None
         out.append({"플랫폼": NAMES[PF], "방송": HOST, "방송 날짜": f"{int(DATE[4:6])}월 {int(DATE[6:])}일",
                     "번호": i + 1, "소개 시각": dt.datetime.fromtimestamp(r["ts"], KST).strftime("%H:%M"),
-                    "영상 시간": tc(vt), "ID": r.get("code") if str(r.get("code", "")).isdigit() else "-", "상품명": r["name"], "실제 상품명": "",
-                    "가격": r["price"] or "가격 없음", "비고": "" if pick else "방송 화면 캡처 없음",
+                    "영상 시간": tc(vt), "ID": " / ".join(cd["code"] if str(cd.get("code", "")).isdigit() else "-" for cd in cs),
+                    "상품명": " / ".join(cd["name"] for cd in cs), "실제 상품명": "",
+                    "가격": " / ".join(cd["price"] or "가격 없음" for cd in cs), "비고": "" if pick else "방송 화면 캡처 없음",
                     "상품 이미지": names[0] if names else "", "방송 캡처": " | ".join(names[1:])})
     with open(d / "상품목록.csv", "w", encoding="utf-8-sig", newline="") as fp:
         w = csv.DictWriter(fp, fieldnames=list(out[0].keys()) if out else ["번호"])
@@ -345,17 +347,18 @@ def main():
                 if cards:
                     c = cards[0]
                     last = rows[-1] if rows else None
-                    if last and last["name"] == c["name"]:
-                        if c["price"] and last["price"] != c["price"]:
-                            last["price"] = c["price"]
-                        if c.get("code") and not last.get("code"):
-                            last["code"] = c["code"]
-                    elif last and not last["price"] and t0 - last["ts"] < 300 and same_item(last["name"], c["name"]):
-                        # 모루는 카드를 가격 없이 먼저 띄우고 이름을 살짝 바꿔 가격과 함께 다시 띄운다: 한 줄로 합친다
-                        last.update({k: v for k, v in c.items() if v})
-                        last["name"] = c["name"]
-                    elif not any(r["name"] == c["name"] for r in rows[-3:]):
-                        rows.append({"ts": t0, **c})
+                    lc = last["cards"][-1] if last else None
+                    if lc and lc["name"] == c["name"]:
+                        if c["price"] and lc["price"] != c["price"]:
+                            lc["price"] = c["price"]
+                        if c.get("code") and not lc.get("code"):
+                            lc["code"] = c["code"]
+                    elif lc and t0 - last["ts"] < 300 and (
+                            (c.get("code") and c.get("code") == lc.get("code")) or same_item(lc["name"], c["name"])):
+                        # 같은 상품 카드가 이름·가격을 바꿔 다시 뜸(모루는 가격 없이 먼저 띄우기도 함): 스킬처럼 한 상품 줄 안에 카드를 나란히
+                        last["cards"].append(dict(c))
+                    elif not any(cd["name"] == c["name"] for r in rows[-3:] for cd in r["cards"]):
+                        rows.append({"ts": t0, "cards": [dict(c)]})
                         log(f"상품 {len(rows)}" + ("" if c["price"] else " (가격 없음)"))  # 공개 기록이라 상품명은 남기지 않는다
                 d = page.evaluate(JS_GRAB)
                 p = FR / f"{int(t0 * 10)}.jpg"
