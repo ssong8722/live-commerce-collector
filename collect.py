@@ -177,6 +177,15 @@ def enter_live(page):
         log("입장 시도 실패", e)
 
 
+def same_item(a, b):
+    """가격 없이 먼저 뜬 카드와 이름을 조금 바꿔 다시 뜬 카드가 같은 상품인지(앞부분이 충분히 같으면)"""
+    a, b = (re.sub(r"\s+", "", x.split("★")[0]) for x in (a, b))
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n >= 6 and n >= 0.6 * min(len(a), len(b))
+
+
 def sharp(img):
     g = img.convert("L").resize((180, round(180 * img.height / img.width)))
     return ImageStat.Stat(g.filter(ImageFilter.FIND_EDGES)).var[0]
@@ -341,6 +350,10 @@ def main():
                             last["price"] = c["price"]
                         if c.get("code") and not last.get("code"):
                             last["code"] = c["code"]
+                    elif last and not last["price"] and t0 - last["ts"] < 300 and same_item(last["name"], c["name"]):
+                        # 모루는 카드를 가격 없이 먼저 띄우고 이름을 살짝 바꿔 가격과 함께 다시 띄운다: 한 줄로 합친다
+                        last.update({k: v for k, v in c.items() if v})
+                        last["name"] = c["name"]
                     elif not any(r["name"] == c["name"] for r in rows[-3:]):
                         rows.append({"ts": t0, **c})
                         log(f"상품 {len(rows)}" + ("" if c["price"] else " (가격 없음)"))  # 공개 기록이라 상품명은 남기지 않는다
