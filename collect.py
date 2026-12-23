@@ -226,19 +226,30 @@ def build(rows, frames, meta):
         # 판매자가 다음 상품을 카드보다 먼저 들어 보이므로 구간 끝 30%(최대 15초)는 뺀다
         a, b = r["ts"] - PRE, min(end - min(15, 0.3 * (end - r["ts"])), r["ts"] + SPAN)
         cand = [f for f in frames if a <= f[0] <= b]
-        if bg is not None and cand:
-            # 빈 배경과 거의 같은 장면(사람·상품 없음)은 선명해도 뺀다
-            sc = {id(f): busy(f[3], bg) for f in cand}
-            cut = max(12, sorted(sc.values())[len(cand) // 3])
-            full = [f for f in cand if sc[id(f)] >= cut]
-            cand = full or cand
-        cand.sort(key=lambda f: -f[2])
-        pick = []
-        for f in cand:
-            if all(abs(f[0] - p[0]) >= 8 for p in pick):
-                pick.append(f)
-            if len(pick) == 3:
-                break
+        sc = {id(f): busy(f[3], bg) for f in cand} if bg is not None else {}
+
+        def choose(cut, gap):
+            # 빈 배경과 거의 같은 장면(사람·상품 없음)은 빼고, 남은 것 중 선명한 순으로 gap초 이상 떨어진 장면
+            ok = [f for f in cand if not sc or sc[id(f)] >= cut]
+            ok.sort(key=lambda f: -f[2])
+            got = []
+            for f in ok:
+                if all(abs(f[0] - p[0]) >= gap for p in got):
+                    got.append(f)
+                if len(got) == 3:
+                    break
+            return got
+
+        if sc:
+            vals = sorted(sc.values())
+            # 상품을 들어 보이는 장면(배경과 많이 다른 절반)에서 먼저 2~3장, 모자라면 기준을 낮춘다
+            pick = choose(max(12, vals[len(vals) // 2]), 6)
+            if len(pick) < 2:
+                pick = choose(max(12, vals[len(vals) // 3]), 3)
+            if len(pick) < 2:
+                pick = choose(12, 2) or pick
+        else:
+            pick = choose(0, 8)
         safe = re.sub(r'[\\/:*?"<>|★]+', " ", r["name"]).strip()[:40]
         names = []
         for k, f in enumerate(pick):
