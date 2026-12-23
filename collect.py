@@ -187,6 +187,62 @@ def enter_live(page):
         log("입장 시도 실패", e)
 
 
+# ---------- 스킬 기록 장치(live-commerce-capture의 watcher_start.js 등)를 그대로 씀 ----------
+SKILL_DIR = Path(os.environ.get("SKILL_DIR", "skill"))
+SKILL_FILES = ["watcher_start.js", "watcher_tools.js"] + (["grip_panel.js"] if PF == "grip" else [])
+
+
+def skill_ok():
+    return all((SKILL_DIR / f).is_file() for f in SKILL_FILES)
+
+
+def skill_inject(page):
+    """방송 페이지에 스킬 기록 장치를 건다(새로고침되면 다시). 기록은 페이지 저장소에 남아 이어진다."""
+    if page.evaluate("()=>!!(window.__g2&&(window.__g2.pscan||!%s))" % ("true" if PF == "grip" else "false")):
+        return
+    for f in SKILL_FILES:
+        r = page.evaluate((SKILL_DIR / f).read_text(encoding="utf-8"))
+        log("스킬 기록 장치", f, str(r)[:60].split(" ")[0])
+    # 장면은 수집기가 따로 저장하니 페이지 저장소(IndexedDB)에는 쌓지 않는다
+    page.evaluate("()=>{window.__g2.put=()=>{}}")
+
+
+def grip_panel_open(page):
+    """그립 라이브: 스킬처럼 '상품 보기'로 판매상품 패널을 열어 둔다(닫히면 다시)."""
+    if PF != "grip" or page.evaluate("()=>window.__g2&&window.__g2.tabN&&window.__g2.tabN()!=null"):
+        return
+    try:
+        page.get_by_text("상품 보기", exact=True).first.click(timeout=3000)
+    except Exception:  # noqa
+        pass
+
+
+def skill_rows(page):
+    """스킬 기록(카드가 바뀔 때마다 한 건)을 상품 줄로. 같은 상품 카드는 한 줄에 나란히(사용자 지정)."""
+    ev = page.evaluate("""()=>window.__g2?window.__g2.log.map(e=>({ts:e.ts,vt:e.vt,
+        items:(e.items||[]).map(i=>({name:i.name||'',price:(i.price||'').replace(/\\s+/g,''),code:i.code||i.badge||''}))})):null""")
+    if ev is None:
+        return None
+    rows = []
+    for e in ev:
+        t = e["ts"] / 1000
+        for c in e["items"]:
+            if not c["name"]:
+                continue
+            last = rows[-1] if rows else None
+            lc = last["cards"][-1] if last else None
+            if lc and lc["name"] == c["name"]:
+                lc["price"] = c["price"] or lc["price"]
+                lc["code"] = lc["code"] or c["code"]
+            elif lc and t - last["ts"] < 300 and ((c["code"] and c["code"] == lc["code"]) or same_item(lc["name"], c["name"])):
+                last["cards"].append(dict(c))
+            elif any(cd["name"] == c["name"] for r in rows[-3:] for cd in r["cards"]):
+                pass   # 지나간 카드가 잠깐 다시 뜸: 새 줄을 만들지 않는다(스킬 '모든 플랫폼 공통')
+            else:
+                rows.append({"ts": t, "cards": [dict(c)]})
+    return rows
+
+
 # ---------- 사진 판별(무료 CLIP 모델, 있으면 씀) ----------
 CLIP_DIR = Path(os.environ.get("CLIP_DIR", "clip"))
 _clip = {}
@@ -398,7 +454,18 @@ def main():
                     h, m_, s = map(int, st["timer"].split(":"))
                     meta["bstart_ts"] = t0 - (h * 3600 + m_ * 60 + s)
                     meta["bstart"] = dt.datetime.fromtimestamp(meta["bstart_ts"], KST).strftime("%H:%M:%S")
-                cards = page.evaluate(JS_READ)
+                use_skill = skill_ok()
+                if use_skill:
+                    skill_inject(page)
+                    grip_panel_open(page)
+                    sr = skill_rows(page)
+                    if sr is not None:
+                        if len(sr) > len(rows):
+                            log(f"상품 {len(sr)}" + ("" if sr[-1]["cards"][-1]["price"] else " (가격 없음)"))
+                        rows[:] = sr
+                    cards = []
+                else:
+                    cards = page.evaluate(JS_READ)
                 if not rows and t0 - last_dbg > 600 and n_dbg < 6:
                     # 상품 카드를 못 읽는 중: 원인을 볼 수 있게 화면과 글자를 남기고, 라이브 입장을 다시 시도
                     last_dbg, n_dbg = t0, n_dbg + 1

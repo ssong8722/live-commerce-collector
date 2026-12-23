@@ -82,6 +82,15 @@ jobs:
         run: |
           [ -s clip/vision_model_quantized.onnx ] || { mkdir -p clip && curl -fsSL --retry 3 -o clip/vision_model_quantized.onnx \
             https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx || echo "모델 못 받음: 선명도로만 고름"; }
+      - name: 스킬 기록 장치 받기(비공개 저장소의 live-commerce-capture 스킬, 공개 저장소에는 안 남김)
+        if: env.SKIP != '1'
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse \
+            -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$ARCHIVE_TOKEN" | base64 -w0)" \
+            https://github.com/ssong8722/live-commerce-archive "$RUNNER_TEMP/arc" \
+            && git -C "$RUNNER_TEMP/arc" sparse-checkout set --no-cone /skill/live-commerce-capture/scripts/ \
+            && echo "SKILL_DIR=$RUNNER_TEMP/arc/skill/live-commerce-capture/scripts" >> $GITHUB_ENV \
+            || echo "스킬 못 받음: 예전 방식으로 수집"
       - name: collect
         if: env.SKIP != '1'
         env:
