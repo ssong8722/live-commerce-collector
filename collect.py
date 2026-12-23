@@ -177,6 +177,43 @@ def enter_live(page):
         log("입장 시도 실패", e)
 
 
+# ---------- 사진 판별(무료 CLIP 모델, 있으면 씀) ----------
+CLIP_DIR = Path(os.environ.get("CLIP_DIR", "clip"))
+_clip = {}
+
+
+def clip_good(paths):
+    """사진마다 '상품을 들어 보이는 장면'일 확률(0~1). 모델이 없으면 None.
+    빈 배경·사람만·휴대폰 화면 문장과 비교한다(문장 임베딩은 clip_prompts.json에 미리 계산)."""
+    if "s" not in _clip:
+        try:
+            import numpy as np, onnxruntime as ort
+            pj = json.loads((Path(__file__).with_name("clip_prompts.json")).read_text())
+            _clip.update(s=ort.InferenceSession(str(CLIP_DIR / "vision_model_quantized.onnx")), np=np,
+                         t=np.array(pj["emb"], dtype=np.float32), good=pj["good"], cache={})
+        except Exception as e:  # noqa
+            log("사진 판별 모델 없음(선명도로만 고름)", e)
+            _clip["s"] = None
+    if not _clip["s"]:
+        return None
+    np, cache = _clip["np"], _clip["cache"]
+    todo = [p for p in paths if p not in cache]
+    M = np.array([0.48145466, 0.4578275, 0.40821073]); S = np.array([0.26862954, 0.26130258, 0.27577711])
+    for k in range(0, len(todo), 16):
+        xs = []
+        for p in todo[k:k + 16]:
+            im = Image.open(p).convert("RGB"); w, h = im.size; r = 224 / min(w, h)
+            im = im.resize((round(w * r), round(h * r)), Image.BICUBIC); w, h = im.size
+            im = im.crop(((w - 224) // 2, (h - 224) // 2, (w - 224) // 2 + 224, (h - 224) // 2 + 224))
+            xs.append(((np.asarray(im) / 255 - M) / S).transpose(2, 0, 1).astype(np.float32))
+        v = _clip["s"].run(None, {"pixel_values": np.stack(xs)})[0]
+        v /= np.linalg.norm(v, axis=1, keepdims=True)
+        e = np.exp(100 * v @ _clip["t"].T); e /= e.sum(1, keepdims=True)
+        for p, row in zip(todo[k:k + 16], e):
+            cache[p] = float(row[:_clip["good"]].sum())
+    return {p: cache[p] for p in paths}
+
+
 def same_item(a, b):
     """가격 없이 먼저 뜬 카드와 이름을 조금 바꿔 다시 뜬 카드가 같은 상품인지(앞부분이 충분히 같으면)"""
     a, b = (re.sub(r"\s+", "", x.split("★")[0]) for x in (a, b))
@@ -237,10 +274,15 @@ def build(rows, frames, meta):
         cand = [f for f in frames if a <= f[0] <= b]
         sc = {id(f): busy(f[3], bg) for f in cand} if bg is not None else {}
 
-        def choose(cut, gap):
+        def choose(cut, gap, use=True):
             # 빈 배경과 거의 같은 장면(사람·상품 없음)은 빼고, 남은 것 중 선명한 순으로 gap초 이상 떨어진 장면
             ok = [f for f in cand if not sc or sc[id(f)] >= cut]
             ok.sort(key=lambda f: -f[2])
+            good = clip_good([f[1] for f in ok[:40]]) if use else None
+            if good:
+                # 상품을 들어 보이는 장면이 먼저, 사람만·빈 배경·휴대폰 화면은 뒤로(그런 장면은 2장을 못 채울 때만)
+                ok = [f for f in ok[:40] if good[f[1]] >= 0.4]
+                ok.sort(key=lambda f: -good[f[1]])
             got = []
             for f in ok:
                 if all(abs(f[0] - p[0]) >= gap for p in got):
@@ -252,13 +294,17 @@ def build(rows, frames, meta):
         if sc:
             vals = sorted(sc.values())
             # 상품을 들어 보이는 장면(배경과 많이 다른 절반)에서 먼저 2~3장, 모자라면 기준을 낮춘다
-            pick = choose(max(12, vals[len(vals) // 2]), 6)
+            # (판별 모델이 있으면 사람만·빈 배경은 모델이 거르니 배경 차이는 '완전히 빈 장면'만 뺀다)
+            hi, mid = (12, 12) if clip_good([]) is not None else (vals[len(vals) // 2], vals[len(vals) // 3])
+            pick = choose(max(12, hi), 6)
             if len(pick) < 2:
-                pick = choose(max(12, vals[len(vals) // 3]), 3)
+                pick = choose(max(12, mid), 3)
             if len(pick) < 2:
                 pick = choose(12, 2) or pick
         else:
             pick = choose(0, 8)
+        if not pick:
+            pick = choose(0, 2, use=False)
         cs = r["cards"]
         safe = re.sub(r'[\\/:*?"<>|★]+', " ", cs[0]["name"]).strip()[:40]
         names = []
