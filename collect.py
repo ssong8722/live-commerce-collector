@@ -35,7 +35,7 @@ PUB_EVERY = float(os.environ.get("PUBLISH_EVERY") or 30)
 PUB_CMD = os.environ.get("PUBLISH_CMD", "")
 STEP = 2.0          # 장면 저장 간격(초)
 PICK = 6            # 상품마다 후보 사진 수(방송 뒤 클로드가 잘못된 걸 지워 2~3장 남긴다)
-PRE = 20            # 카드가 뜨기 전 몇 초까지 그 상품 장면으로 볼지
+PRE = 90            # 카드가 뜨기 전 몇 초까지 그 상품 장면으로 볼지
 SPAN = 300          # 카드가 뜬 뒤 최대 몇 초까지 볼지
 
 START = dt.datetime.now(KST)
