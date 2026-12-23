@@ -77,7 +77,6 @@ jobs:
           URL: ${{ inputs.url }}
           MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
           HOST: ${{ inputs.host || '미친특가 (자동)' }}
-          PUBLISH_EVERY: "10"
           PUBLISH_CMD: bash publish.sh
         run: xvfb-run -a -s "-screen 0 1280x900x24" python collect.py "$WORK"
       - name: final publish
