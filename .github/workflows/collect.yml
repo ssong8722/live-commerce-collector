@@ -96,9 +96,6 @@ jobs:
       - name: keep a copy (private)
         if: always() && env.SKIP != '1'
         run: bash keep_copy.sh
-      - name: keep frames for Claude review (private)
-        if: always() && env.SKIP != '1'
-        run: bash keep_frames.sh
       - name: summary
         if: always() && env.SKIP != '1'
         run: |

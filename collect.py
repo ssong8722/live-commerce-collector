@@ -34,6 +34,7 @@ HOST = os.environ.get("HOST", "").strip() or "미친특가 (자동)"
 PUB_EVERY = float(os.environ.get("PUBLISH_EVERY") or 30)
 PUB_CMD = os.environ.get("PUBLISH_CMD", "")
 STEP = 2.0          # 장면 저장 간격(초)
+PICK = 6            # 상품마다 후보 사진 수(방송 뒤 클로드가 잘못된 걸 지워 2~3장 남긴다)
 PRE = 20            # 카드가 뜨기 전 몇 초까지 그 상품 장면으로 볼지
 SPAN = 300          # 카드가 뜬 뒤 최대 몇 초까지 볼지
 
@@ -287,24 +288,29 @@ def build(rows, frames, meta):
             for f in ok:
                 if all(abs(f[0] - p[0]) >= gap for p in got):
                     got.append(f)
-                if len(got) == 3:
+                if len(got) == PICK:
                     break
             return got
 
         if sc:
             vals = sorted(sc.values())
-            # 상품을 들어 보이는 장면(배경과 많이 다른 절반)에서 먼저 2~3장, 모자라면 기준을 낮춘다
+            # 상품을 들어 보이는 장면(배경과 많이 다른 절반)에서 후보 PICK장, 4장이 안 되면 기준을 낮춘다
             # (판별 모델이 있으면 사람만·빈 배경은 모델이 거르니 배경 차이는 '완전히 빈 장면'만 뺀다)
             hi, mid = (12, 12) if clip_good([]) is not None else (vals[len(vals) // 2], vals[len(vals) // 3])
             pick = choose(max(12, hi), 6)
-            if len(pick) < 2:
-                pick = choose(max(12, mid), 3)
-            if len(pick) < 2:
-                pick = choose(12, 2) or pick
+            if len(pick) < 4:
+                pick = max(choose(max(12, mid), 3), pick, key=len)
+            if len(pick) < 4:
+                pick = max(choose(12, 2), pick, key=len)
         else:
             pick = choose(0, 8)
-        if not pick:
-            pick = choose(0, 2, use=False)
+        if len(pick) < 4:
+            # 후보가 모자라면 판별 모델이 낮게 본 장면도 채워 둔다(어차피 방송 뒤 클로드가 잘못된 걸 지운다)
+            for f in choose(0, 4, use=False):
+                if len(pick) >= 4:
+                    break
+                if all(abs(f[0] - p[0]) >= 4 for p in pick):
+                    pick.append(f)
         cs = r["cards"]
         safe = re.sub(r'[\\/:*?"<>|★]+', " ", cs[0]["name"]).strip()[:40]
         names = []
