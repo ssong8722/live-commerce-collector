@@ -1,0 +1,91 @@
+name: collect
+run-name: ${{ inputs.platform || 'schedule' }} 수집
+# AI 없이 라이브 방송 수집. 결과는 비공개 저장소(live-commerce-archive)의 검수용 사이트로만 보낸다.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "플랫폼 (grip / moru / clickmate)"
+        required: true
+        default: grip
+      url:
+        description: "방송 주소"
+        required: false
+      max_minutes:
+        description: "최대 수집 시간(분)"
+        required: false
+        default: "330"
+      publish:
+        description: "검수용 사이트에 올리기 (true/false)"
+        required: false
+        default: "true"
+      host:
+        description: "목록에 쓸 방송자 이름"
+        required: false
+        default: "미친특가 (자동)"
+  schedule:
+    # GitHub 예약은 늦거나 빠질 때가 있어 방송 30분 전부터 12분 간격으로 건다. 먼저 돈 것 하나만 최대 70분 기다려 수집한다.
+    # 저녁(월 그립·수 모루·목 클릭메이트·일 클릭메이트, 20:30 방송): 20:00 20:12 20:24 20:36 20:48 KST
+    - cron: "0,12,24,36,48 11 * * 0,1,3,4"
+    # 일 낮 모루라이브(14:00 방송): 13:30 13:42 13:54 14:06 14:18 KST
+    - cron: "30,42,54 4 * * 0"
+    - cron: "6,18 5 * * 0"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+    steps:
+      - name: platform
+        run: |
+          if [ "${{ github.event_name }}" = schedule ]; then
+            case "$(TZ=Asia/Seoul date +%u)-$(TZ=Asia/Seoul date +%H)" in
+              1-*) P=grip;; 3-*) P=moru;; 4-*) P=clickmate;;
+              7-1[0-7]) P=moru;; 7-*) P=clickmate;; *) echo "예약 요일 아님"; exit 1;;
+            esac
+            echo "WAIT_MINUTES=70" >> $GITHUB_ENV
+          else
+            P="${{ inputs.platform }}"
+          fi
+          case "$P" in grip) N=그립;; moru) N=모루라이브;; clickmate) N=클릭메이트;; *) echo "모르는 플랫폼 $P"; exit 1;; esac
+          echo "PLATFORM=$P" >> $GITHUB_ENV; echo "PFNAME=$N" >> $GITHUB_ENV
+          echo "PUBLISH=${{ inputs.publish || 'true' }}" >> $GITHUB_ENV
+          echo "WORK=$RUNNER_TEMP/work" >> $GITHUB_ENV
+      - name: skip if another collect is already running
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/collect.yml/runs?per_page=10" --jq \
+            "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.status != \"completed\" or ((now - (.run_started_at|fromdateiso8601)) < 2700))] | length")
+          if [ "$n" != "0" ]; then echo "SKIP=1" >> $GITHUB_ENV; echo "다른 수집이 이미 돌고 있어 건너뜀"; fi
+      - uses: actions/checkout@v4
+        if: env.SKIP != '1'
+      - uses: actions/setup-python@v5
+        if: env.SKIP != '1'
+        with:
+          python-version: "3.12"
+      - if: env.SKIP != '1'
+        run: pip install playwright pillow && python -m playwright install --with-deps chrome
+      - name: collect
+        if: env.SKIP != '1'
+        env:
+          URL: ${{ inputs.url }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
+          HOST: ${{ inputs.host || '미친특가 (자동)' }}
+          PUBLISH_CMD: bash publish.sh
+        run: xvfb-run -a -s "-screen 0 1280x900x24" python collect.py "$WORK"
+      - name: final publish
+        if: always() && env.SKIP != '1'
+        run: bash publish.sh
+      - name: keep a copy (private)
+        if: always() && env.SKIP != '1'
+        run: bash keep_copy.sh
+      - name: summary
+        if: always() && env.SKIP != '1'
+        run: |
+          echo "### $PFNAME 수집: $(cat $WORK/status.txt 2>/dev/null || echo '중단됨')" >> $GITHUB_STEP_SUMMARY

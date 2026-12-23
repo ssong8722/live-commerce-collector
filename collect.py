@@ -1,0 +1,348 @@
+"""AI 없이 라이브 커머스 방송을 수집한다 (GitHub Actions에서 실행).
+
+- 정식 Google Chrome(화면 있는 모드, xvfb)으로 방송을 연다.
+- 2초마다 영상 장면을 저장하고, 화면의 상품 카드(상품명·가격·번호)를 읽는다.
+- 카드가 바뀌면 새 상품. 상품마다 가장 선명한 장면 3장을 자동으로 고른다.
+- 결과를 archive.py가 읽는 형식(<날짜>/<방송자>/상품목록.csv, 이미지/, meta.json)으로 쓴다.
+
+usage: python collect.py <작업 폴더>
+env: PLATFORM(grip|moru|clickmate), URL(선택), MAX_MINUTES(기본 330),
+     WAIT_MINUTES(방송 대기, 기본 30), HOST(목록에 쓸 방송자 이름, 기본 '미친특가 (자동)'),
+     PUBLISH_EVERY(분, 기본 30; 0이면 중간 저장 안 함), PUBLISH_CMD(중간·최종 저장 때 실행할 명령)
+"""
+import base64, csv, io, json, os, re, subprocess, sys, time, datetime as dt
+from pathlib import Path
+from PIL import Image, ImageFilter, ImageStat
+from playwright.sync_api import sync_playwright
+
+KST = dt.timezone(dt.timedelta(hours=9))
+WORK = Path(sys.argv[1] if len(sys.argv) > 1 else "work")
+PF = os.environ.get("PLATFORM", "grip").strip()
+PAGES = {
+    "moru": "https://www.ccrazydeal.com/live",
+    "grip": "https://www.grip.show/userId/y602zezy",
+    "clickmate": "https://player.clickmate.kr/seller/203443",
+}
+NAMES = {"grip": "그립", "moru": "모루라이브", "clickmate": "클릭메이트"}
+URL = os.environ.get("URL", "").strip() or PAGES[PF]
+MAX_MIN = float(os.environ.get("MAX_MINUTES") or 330)
+WAIT_MIN = float(os.environ.get("WAIT_MINUTES") or 30)
+# 대기 시간까지 합친 전체 한도(분). GitHub 작업 한도(360분) 안에서 마무리·저장할 여유를 남긴다.
+TOTAL_MIN = float(os.environ.get("TOTAL_MINUTES") or 340)
+T_BEGIN = time.time()
+HOST = os.environ.get("HOST", "").strip() or "미친특가 (자동)"
+PUB_EVERY = float(os.environ.get("PUBLISH_EVERY") or 30)
+PUB_CMD = os.environ.get("PUBLISH_CMD", "")
+STEP = 2.0          # 장면 저장 간격(초)
+PRE = 20            # 카드가 뜨기 전 몇 초까지 그 상품 장면으로 볼지
+SPAN = 300          # 카드가 뜬 뒤 최대 몇 초까지 볼지
+
+START = dt.datetime.now(KST)
+DATE = START.strftime("%Y%m%d")
+FR = WORK / "frames"
+FR.mkdir(parents=True, exist_ok=True)
+
+
+def log(*a):
+    print(dt.datetime.now(KST).strftime("%H:%M:%S"), *a, flush=True)
+
+
+# ---------- 페이지 안에서 쓰는 코드 ----------
+JS_READ = r"""() => {
+  const T = e => (e && e.innerText || e && e.textContent || '').trim();
+  const PR = /^[\d,]+\s*원$/, PRS = /[\d,]+\s*원/;
+  let out = [];
+  // 그립
+  for (const e of document.querySelectorAll('.content-now-product-card,.content-product-info')) {
+    const name = T(e.querySelector('.name')), price = T(e.querySelector('.price'));
+    if (name) out.push({name, price, code: T(e.querySelector('.leading-none'))});
+  }
+  if (out.length) return out;
+  // 모루라이브·클릭메이트 등: '구매하기'·'상품 보기' 버튼을 품은 카드 (채팅 영역은 뺀다)
+  const btns = [...document.querySelectorAll('button,a,span,div')]
+    .filter(b => /^(구매하기|상품 보기|상품보기|품절)$/.test((b.textContent||'').trim()))
+    .filter(b => !b.closest('[role="log"],[aria-label*="채팅"]'));
+  const seen = new Set();
+  for (const b of btns) {
+    // 모루라이브는 카드 전체가 zt3tmm5 상자. 그 밖은 버튼에서 올라가며 상품명 줄이 생기는 가장 가까운 상자
+    let card = b.closest('div[class*="zt3tmm5"]'), e = b.parentElement;
+    const isName = x => !PRS.test(x) && !/^\d{1,6}$/.test(x) && x.length > 1 &&
+        !/^(구매하기|상품 보기|상품보기|품절|SOLD OUT|판매 ?예정|곧 ?판매)$/i.test(x);
+    for (let i = 0; !card && i < 8 && e; i++, e = e.parentElement) {
+      if (e.closest('[role="log"]')) break;
+      const lines = T(e).split('\n').map(x => x.trim()).filter(Boolean);
+      if (lines.length > 12) break;
+      if (lines.some(isName)) card = e;
+    }
+    if (!card || seen.has(card) || !card.getBoundingClientRect().height) continue;
+    seen.add(card);
+    const lines = T(card).split('\n').map(x => x.trim()).filter(Boolean);
+    const pl = lines.find(x => PR.test(x)) || (lines.find(x => PRS.test(x)) || '').match(PRS)?.[0] || '';
+    const code = lines.find(x => /^\d{1,6}$/.test(x)) || '';
+    const name = lines.find(x => x !== pl && x !== code && !PRS.test(x) &&
+        !/^(구매하기|상품 보기|상품보기|품절|SOLD OUT|판매 ?예정|곧 ?판매)$/i.test(x) && x.length > 1) || '';
+    if (name) out.push({name, price: pl.replace(/\s+/g, ''), code});
+  }
+  return out.slice(0, 1);
+}"""
+
+JS_STATE = r"""() => {
+  const v = [...document.querySelectorAll('video')]
+     .sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];
+  const body = document.body ? document.body.innerText : '';
+  const m = [...document.querySelectorAll('span,div,p,time')]
+     .find(x => !x.children.length && /^\d{1,2}:\d{2}:\d{2}$/.test(x.textContent.trim()));
+  return {video: !!v, t: v ? v.currentTime : -1, w: v ? v.videoWidth : 0,
+          ended: /라이브가 종료|방송이 종료|종료된 (라이브|방송)|LIVE ENDED/.test(body),
+          timer: m ? m.textContent.trim() : '', title: document.title};
+}"""
+
+JS_GRAB = r"""() => {
+  const v = [...document.querySelectorAll('video')]
+     .sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];
+  if (!v || !v.videoWidth) return null;
+  try { const k = document.createElement('canvas'); k.width = 540;
+        k.height = Math.round(540 * v.videoHeight / v.videoWidth);
+        k.getContext('2d').drawImage(v, 0, 0, k.width, k.height);
+        const d = k.toDataURL('image/jpeg', .85); return d.length > 3000 ? d : null; }
+  catch (e) { return 'blocked'; }
+}"""
+
+
+def find_live(page):
+    u = page.url
+    if "clickmate.kr" in u and "/player/" not in u:
+        links = page.eval_on_selector_all("a[href*='/player/']", "els=>els.map(e=>e.href)")
+        if links:
+            page.goto(links[0], wait_until="domcontentloaded")
+    elif "grip.show" in u and "/content/" not in u:
+        links = page.eval_on_selector_all("a[href*='/content/']", "els=>els.map(e=>e.href)")
+        if links:
+            page.goto(links[0], wait_until="domcontentloaded")
+        else:
+            # 라이브 영상 타일을 눌러 방송 화면으로. 가려져 있으면 강제로 누르고, 실패해도 다음 단계로 넘어간다
+            for sel in ["video", "text=/LIVE/"]:
+                el = page.query_selector(sel)
+                if not el:
+                    continue
+                try:
+                    el.click(timeout=5000, force=True)
+                    page.wait_for_timeout(3000)
+                    if "/content/" in page.url:
+                        break
+                except Exception as e:  # noqa
+                    log("타일 누르기 실패", sel, str(e)[:80])
+    page.wait_for_timeout(6000)
+
+
+DBG_JS = r"""() => ({url: location.href, text: document.body.innerText.slice(0, 4000),
+  leaves: [...document.querySelectorAll('body *')].filter(e => !e.children.length && e.getBoundingClientRect().height)
+     .map(e => (e.textContent || '').trim()).filter(x => x && x.length < 60).slice(0, 300),
+  clickable: [...document.querySelectorAll('a,button,[role=button]')].map(e => ({t: e.tagName,
+     x: (e.innerText || e.getAttribute('aria-label') || '').trim().slice(0, 40), h: (e.getAttribute('href') || '').split('?')[0]}))
+     .slice(0, 150),
+  videos: [...document.querySelectorAll('video')].map(v => { const r = v.getBoundingClientRect();
+     return {w: r.width, h: r.height, t: v.currentTime, p: !v.paused}; }),
+  iframes: [...document.querySelectorAll('iframe')].map(f => (f.src || '').split('?')[0])})"""
+
+
+def dump_debug(page, k):
+    d = WORK / "debug"
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        page.screenshot(path=str(d / f"{k:02d}.png"))
+        (d / f"{k:02d}.json").write_text(json.dumps(page.evaluate(DBG_JS), ensure_ascii=False, indent=1))
+        log("카드 못 읽음: 화면 기록", k, page.url)
+    except Exception as e:  # noqa
+        log("화면 기록 실패", e)
+
+
+def enter_live(page):
+    """방송 화면(상품 카드가 있는 곳)으로 다시 들어가 본다: /player/ 링크 → 영상·LIVE 표시 클릭"""
+    try:
+        if "clickmate.kr" in page.url and "/player/" not in page.url:
+            links = page.eval_on_selector_all("a[href*='/player/']", "els=>els.map(e=>e.href)")
+            if links:
+                page.goto(links[0], wait_until="domcontentloaded")
+            else:
+                for sel in ["text=/LIVE|라이브 ?보기|입장/i", "video"]:
+                    el = page.query_selector(sel)
+                    if el:
+                        el.click(timeout=5000)
+                        break
+            page.wait_for_timeout(8000)
+            page.evaluate("()=>document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})")
+            log("라이브 입장 다시 시도:", page.url)
+    except Exception as e:  # noqa
+        log("입장 시도 실패", e)
+
+
+def sharp(img):
+    g = img.convert("L").resize((180, round(180 * img.height / img.width)))
+    return ImageStat.Stat(g.filter(ImageFilter.FIND_EDGES)).var[0]
+
+
+# ---------- 결과 쓰기 ----------
+def tc(sec):
+    if sec is None:
+        return ""
+    sec = int(sec)
+    return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
+
+
+def build(rows, frames, meta):
+    """rows: [{ts,name,price,code}], frames: [(ts, path, sharp)] → 상품목록.csv + 이미지/"""
+    d = WORK / "out" / DATE / HOST
+    img = d / "이미지"
+    img.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    out = []
+    for i, r in enumerate(rows):
+        end = rows[i + 1]["ts"] if i + 1 < len(rows) else now
+        # 판매자가 다음 상품을 카드보다 먼저 들어 보이므로 구간 끝 30%(최대 15초)는 뺀다
+        a, b = r["ts"] - PRE, min(end - min(15, 0.3 * (end - r["ts"])), r["ts"] + SPAN)
+        cand = sorted((f for f in frames if a <= f[0] <= b), key=lambda f: -f[2])
+        pick = []
+        for f in cand:
+            if all(abs(f[0] - p[0]) >= 8 for p in pick):
+                pick.append(f)
+            if len(pick) == 3:
+                break
+        safe = re.sub(r'[\\/:*?"<>|★]+', " ", r["name"]).strip()[:40]
+        names = []
+        for k, f in enumerate(pick):
+            fn = f"{i + 1:02d}_{safe}" + (f"_캡처{k}" if k else "") + ".jpg"
+            Image.open(f[1]).save(img / fn, "JPEG", quality=85)
+            names.append("이미지/" + fn)
+        vt = (r["ts"] - meta["bstart_ts"]) if meta.get("bstart_ts") else None
+        out.append({"플랫폼": NAMES[PF], "방송": HOST, "방송 날짜": f"{int(DATE[4:6])}월 {int(DATE[6:])}일",
+                    "번호": i + 1, "소개 시각": dt.datetime.fromtimestamp(r["ts"], KST).strftime("%H:%M"),
+                    "영상 시간": tc(vt), "ID": r.get("code") if str(r.get("code", "")).isdigit() else "-", "상품명": r["name"], "실제 상품명": "",
+                    "가격": r["price"] or "가격 없음", "비고": "" if pick else "방송 화면 캡처 없음",
+                    "상품 이미지": names[0] if names else "", "방송 캡처": " | ".join(names[1:])})
+    with open(d / "상품목록.csv", "w", encoding="utf-8-sig", newline="") as fp:
+        w = csv.DictWriter(fp, fieldnames=list(out[0].keys()) if out else ["번호"])
+        w.writeheader()
+        w.writerows(out)
+    (d / "meta.json").write_text(json.dumps({"bstart": meta.get("bstart", ""), "url": meta.get("url", "")},
+                                            ensure_ascii=False))
+    (WORK / "rows.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    return len(out)
+
+
+def publish(rows, frames, meta, final=False):
+    if not rows:
+        return
+    n = build(rows, frames, meta)
+    log(f"{'최종' if final else '중간'} 저장: 상품 {n}개")
+    if PUB_CMD:
+        subprocess.run(PUB_CMD, shell=True, check=False)
+
+
+# ---------- 메인 ----------
+def main():
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(channel="chrome", headless=False,
+                                args=["--autoplay-policy=no-user-gesture-required"])
+        page = br.new_page(viewport={"width": 1280, "height": 900}, locale="ko-KR",
+                           timezone_id="Asia/Seoul")
+        # 1) 방송 기다리기
+        deadline = time.time() + WAIT_MIN * 60
+        while True:
+            try:
+                page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(8000)
+                find_live(page)
+                page.wait_for_timeout(5000)
+                st = page.evaluate(JS_STATE)
+            except Exception as e:  # noqa
+                log("열기 실패", e)
+                st = {"video": False}
+            if st.get("video") and not st.get("ended"):
+                break
+            if time.time() > deadline:
+                log("방송 없음: 대기 시간 끝")
+                (WORK / "status.txt").write_text("방송 없음")
+                return
+            log("방송 대기 중…", page.url)
+            time.sleep(50)
+        log("방송 열림:", page.url, st.get("title"))
+        page.evaluate("()=>document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})")
+        meta = {"url": page.url}
+        rows, frames = [], []
+        stall_since, last_t, last_pub = None, -1, time.time()
+        stop_at = min(time.time() + MAX_MIN * 60, T_BEGIN + TOTAL_MIN * 60)
+        n = 0
+        t_start = time.time()
+        last_dbg, n_dbg = time.time() - 300, 0
+        # 2) 수집 반복
+        while time.time() < stop_at:
+            t0 = time.time()
+            try:
+                st = page.evaluate(JS_STATE)
+                if st["timer"] and "bstart_ts" not in meta:
+                    h, m_, s = map(int, st["timer"].split(":"))
+                    meta["bstart_ts"] = t0 - (h * 3600 + m_ * 60 + s)
+                    meta["bstart"] = dt.datetime.fromtimestamp(meta["bstart_ts"], KST).strftime("%H:%M:%S")
+                cards = page.evaluate(JS_READ)
+                if not rows and t0 - last_dbg > 600 and n_dbg < 6:
+                    # 상품 카드를 못 읽는 중: 원인을 볼 수 있게 화면과 글자를 남기고, 라이브 입장을 다시 시도
+                    last_dbg, n_dbg = t0, n_dbg + 1
+                    dump_debug(page, n_dbg)
+                    if n_dbg >= 2:
+                        enter_live(page)
+                if cards:
+                    c = cards[0]
+                    last = rows[-1] if rows else None
+                    if last and last["name"] == c["name"]:
+                        if c["price"] and last["price"] != c["price"]:
+                            last["price"] = c["price"]
+                        if c.get("code") and not last.get("code"):
+                            last["code"] = c["code"]
+                    elif not any(r["name"] == c["name"] for r in rows[-3:]):
+                        rows.append({"ts": t0, **c})
+                        log(f"상품 {len(rows)}" + ("" if c["price"] else " (가격 없음)"))  # 공개 기록이라 상품명은 남기지 않는다
+                d = page.evaluate(JS_GRAB)
+                p = FR / f"{int(t0 * 10)}.jpg"
+                if d and d != "blocked":
+                    p.write_bytes(base64.b64decode(d.split(",", 1)[1]))
+                else:
+                    vids = page.query_selector_all("video")
+                    if vids:
+                        vids[0].screenshot(path=str(p), type="jpeg", quality=85)
+                if p.exists():
+                    im = Image.open(p)
+                    frames.append((t0, str(p), sharp(im)))
+                # 끝났는지
+                if st["ended"]:
+                    log("방송 종료 문구 확인")
+                    break
+                if st["t"] == last_t or not st["video"]:
+                    stall_since = stall_since or t0
+                    if t0 - stall_since > 300:
+                        log("영상이 5분째 멈춤: 종료로 판단")
+                        break
+                    if t0 - stall_since > 60 and int(t0 - stall_since) % 60 < STEP:
+                        page.reload(wait_until="domcontentloaded")
+                        page.wait_for_timeout(8000)
+                        page.evaluate("()=>document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})")
+                else:
+                    stall_since = None
+                last_t = st["t"]
+            except Exception as e:  # noqa
+                log("오류", type(e).__name__, str(e)[:200])
+                time.sleep(3)
+            n += 1
+            first = not getattr(main, "_pub1", False) and len(rows) >= 2 and time.time() - t_start > 300
+            if first or (PUB_EVERY and time.time() - last_pub > PUB_EVERY * 60):
+                main._pub1 = True
+                publish(rows, frames, meta)
+                last_pub = time.time()
+            time.sleep(max(0, STEP - (time.time() - t0)))
+        br.close()
+    publish(rows, frames, meta, final=True)
+    (WORK / "status.txt").write_text(f"상품 {len(rows)}개")
+
+
+if __name__ == "__main__":
+    main()
