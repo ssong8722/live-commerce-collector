@@ -22,7 +22,7 @@ on:
       host:
         description: "목록에 쓸 방송자 이름"
         required: false
-        default: "미친특가 (자동)"
+        default: "미친특가"
   schedule:
     # GitHub 예약은 늦거나 빠질 때가 있어 방송 30분 전부터 12분 간격으로 건다. 먼저 돈 것 하나만 최대 70분 기다려 수집한다.
     # 저녁(월 그립·수 모루·목 클릭메이트·일 클릭메이트, 20:30 방송): 20:00 20:12 20:24 20:36 20:48 KST
@@ -96,7 +96,7 @@ jobs:
         env:
           URL: ${{ inputs.url }}
           MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
-          HOST: ${{ inputs.host || '미친특가 (자동)' }}
+          HOST: ${{ inputs.host || '미친특가' }}
           PUBLISH_CMD: bash publish.sh
         run: xvfb-run -a -s "-screen 0 1280x900x24" python collect.py "$WORK"
       - name: final publish

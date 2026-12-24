@@ -7,7 +7,7 @@
 
 usage: python collect.py <작업 폴더>
 env: PLATFORM(grip|moru|clickmate), URL(선택), MAX_MINUTES(기본 330),
-     WAIT_MINUTES(방송 대기, 기본 30), HOST(목록에 쓸 방송자 이름, 기본 '미친특가 (자동)'),
+     WAIT_MINUTES(방송 대기, 기본 30), HOST(목록에 쓸 방송자 이름, 기본 '미친특가'),
      PUBLISH_EVERY(분, 기본 30; 0이면 중간 저장 안 함), PUBLISH_CMD(중간·최종 저장 때 실행할 명령)
 """
 import base64, csv, io, json, os, re, subprocess, sys, time, datetime as dt
@@ -30,7 +30,7 @@ WAIT_MIN = float(os.environ.get("WAIT_MINUTES") or 30)
 # 대기 시간까지 합친 전체 한도(분). GitHub 작업 한도(360분) 안에서 마무리·저장할 여유를 남긴다.
 TOTAL_MIN = float(os.environ.get("TOTAL_MINUTES") or 340)
 T_BEGIN = time.time()
-HOST = os.environ.get("HOST", "").strip() or "미친특가 (자동)"
+HOST = os.environ.get("HOST", "").strip() or "미친특가"
 PUB_EVERY = float(os.environ.get("PUBLISH_EVERY") or 30)
 PUB_CMD = os.environ.get("PUBLISH_CMD", "")
 STEP = 2.0          # 장면 저장 간격(초)
