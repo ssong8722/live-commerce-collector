@@ -238,8 +238,13 @@ def skill_rows(page):
                 lc["code"] = lc["code"] or c["code"]
             elif lc and t - last["ts"] < 300 and ((c["code"] and c["code"] == lc["code"]) or same_item(lc["name"], c["name"])):
                 last["cards"].append(dict(c))
-            elif any(cd["name"] == c["name"] for r in rows[-3:] for cd in r["cards"]):
-                pass   # 지나간 카드가 잠깐 다시 뜸: 새 줄을 만들지 않는다(스킬 '모든 플랫폼 공통')
+            elif lc and t - last["ts"] < 90 and not any(cd["price"] for cd in last["cards"]):
+                last["cards"].append(dict(c))   # 가격도 못 띄우고 곧바로 넘어간 카드는 다음 카드와 한 줄(PC 스킬과 같게)
+            elif any(cd["name"] == c["name"] for r in rows for cd in r["cards"]):
+                # 지나간 카드가 다시 뜸(몇 시간 뒤라도): 새 줄 대신 처음 줄에, 가격이 다르면 카드 한 줄 추가(PC 스킬과 같게)
+                r0 = next(r for r in rows if any(cd["name"] == c["name"] for cd in r["cards"]))
+                if c["price"] and all(cd["price"] != c["price"] for cd in r0["cards"]):
+                    r0["cards"].append(dict(c))
             else:
                 rows.append({"ts": t, "cards": [dict(c)]})
     return rows
