@@ -338,7 +338,10 @@ def build(rows, frames, meta):
     for i, r in enumerate(rows):
         end = rows[i + 1]["ts"] if i + 1 < len(rows) else now
         # 판매자가 다음 상품을 카드보다 먼저 들어 보이므로 구간 끝 30%(최대 15초)는 뺀다
-        a, b = r["ts"] - PRE, min(end - min(15, 0.3 * (end - r["ts"])), r["ts"] + SPAN)
+        # 앞 상품 장면이 섞이지 않게: 카드 전 구간은 앞 카드와의 간격 40%까지만(최대 PRE초)
+        prev = rows[i - 1]["ts"] if i else r["ts"] - PRE
+        a = max(r["ts"] - PRE, r["ts"] - 0.4 * (r["ts"] - prev))
+        b = min(end - min(15, 0.3 * (end - r["ts"])), r["ts"] + SPAN)
         cand = [f for f in frames if a <= f[0] <= b]
         sc = {id(f): busy(f[3], bg) for f in cand} if bg is not None else {}
 
