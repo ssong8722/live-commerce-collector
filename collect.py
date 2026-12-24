@@ -231,7 +231,9 @@ def skill_rows(page):
                 continue
             last = rows[-1] if rows else None
             lc = last["cards"][-1] if last else None
-            if lc and lc["name"] == c["name"]:
+            if lc and lc["name"] == c["name"] and c["price"] and lc["price"] and c["price"] != lc["price"]:
+                last["cards"].append(dict(c))   # 같은 카드인데 가격이 바뀜(예: 9,900원 → 1,900원): 두 줄로 남긴다
+            elif lc and lc["name"] == c["name"]:
                 lc["price"] = c["price"] or lc["price"]
                 lc["code"] = lc["code"] or c["code"]
             elif lc and t - last["ts"] < 300 and ((c["code"] and c["code"] == lc["code"]) or same_item(lc["name"], c["name"])):
@@ -344,17 +346,26 @@ def build(rows, frames, meta):
             # 빈 배경과 거의 같은 장면(사람·상품 없음)은 빼고, 남은 것 중 선명한 순으로 gap초 이상 떨어진 장면
             ok = [f for f in cand if not sc or sc[id(f)] >= cut]
             ok.sort(key=lambda f: -f[2])
-            good = clip_good([f[1] for f in ok[:40]]) if use else None
+            # 구간 안 장면을 전부 본다(상품이 몇 초만 나와도 놓치지 않게; 점수는 캐시돼 한 번만 계산)
+            good = clip_good([f[1] for f in ok]) if use else None
             if good:
                 # 상품을 들어 보이는 장면이 먼저, 사람만·빈 배경·휴대폰 화면은 뒤로(그런 장면은 2장을 못 채울 때만)
-                ok = [f for f in ok[:40] if good[f[1]] >= 0.4]
+                ok = [f for f in ok if good[f[1]] >= 0.4]
                 ok.sort(key=lambda f: -good[f[1]])
             got = []
+            # 먼저 구간을 PICK칸으로 나눠 칸마다 가장 좋은 장면 하나씩(한 장면 근처에 몰리지 않게), 남으면 점수순으로 채움
+            span_ = max(1.0, b - a)
+            seen = set()
             for f in ok:
-                if all(abs(f[0] - p[0]) >= gap for p in got):
-                    got.append(f)
-                if len(got) == PICK:
+                k = min(PICK - 1, int((f[0] - a) / span_ * PICK))
+                if k not in seen and all(abs(f[0] - p[0]) >= gap for p in got):
+                    seen.add(k); got.append(f)
+            got = sorted(got, key=lambda f: -(good[f[1]] if good else f[2]))[:PICK]
+            for f in ok:
+                if len(got) >= PICK:
                     break
+                if f not in got and all(abs(f[0] - p[0]) >= gap for p in got):
+                    got.append(f)
             return got
 
         if sc:
