@@ -23,6 +23,10 @@ on:
         description: "목록에 쓸 방송자 이름"
         required: false
         default: "미친특가"
+      replay:
+        description: "재생 시험(비워 두면 실제 방송). 비공개 저장소 tools/replay/<이름>.json의 이름"
+        required: false
+        default: ""
   # 예약 실행은 뺐다(12-24 사용자: GitHub 예약이 몇 시간씩 늦음). 수집은 collect.html에서 직접 시작한다.
 permissions:
   contents: read
@@ -82,13 +86,23 @@ jobs:
           git clone -q --depth 1 --filter=blob:none --sparse \
             -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$ARCHIVE_TOKEN" | base64 -w0)" \
             https://github.com/ssong8722/live-commerce-archive "$RUNNER_TEMP/arc" \
-            && git -C "$RUNNER_TEMP/arc" sparse-checkout set --no-cone /skill/live-commerce-capture/scripts/ \
+            && git -C "$RUNNER_TEMP/arc" sparse-checkout set --no-cone /skill/live-commerce-capture/scripts/ /tools/replay/ /data/ \
             && echo "SKILL_DIR=$RUNNER_TEMP/arc/skill/live-commerce-capture/scripts" >> $GITHUB_ENV \
             || echo "스킬 못 받음: 예전 방식으로 수집"
+      - name: 재생 시험 준비(녹화 영상을 방송처럼 틀기)
+        if: env.SKIP != '1' && inputs.replay != ''
+        run: |
+          which ffmpeg || sudo apt-get install -y -q ffmpeg
+          python replay.py "$RUNNER_TEMP/arc" "${{ inputs.replay }}" "$RUNNER_TEMP/replay"
+          (cd "$RUNNER_TEMP/replay" && nohup python -m http.server 8800 >/dev/null 2>&1 &)
+          # 스킬 기록 장치는 주소에 ccrazydeal이 있어야 모루 카드를 읽는다
+          echo "127.0.0.1 replay.ccrazydeal.test" | sudo tee -a /etc/hosts
+          echo "LOCAL_URL=http://replay.ccrazydeal.test:8800/" >> $GITHUB_ENV
+          echo "WAIT_MINUTES=5" >> $GITHUB_ENV
       - name: collect
         if: env.SKIP != '1'
         env:
-          URL: ${{ inputs.url }}
+          URL: ${{ env.LOCAL_URL || inputs.url }}
           MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
           HOST: ${{ inputs.host || '미친특가' }}
           PUBLISH_CMD: bash publish.sh
