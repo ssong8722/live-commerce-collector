@@ -10,7 +10,7 @@ env: PLATFORM(grip|moru|clickmate), URL(선택), MAX_MINUTES(기본 330),
      WAIT_MINUTES(방송 대기, 기본 30), HOST(목록에 쓸 방송자 이름, 기본 '미친특가'),
      PUBLISH_EVERY(분, 기본 30; 0이면 중간 저장 안 함), PUBLISH_CMD(중간·최종 저장 때 실행할 명령)
 """
-import base64, csv, io, json, os, re, subprocess, sys, time, datetime as dt
+import base64, copy, csv, io, json, os, re, subprocess, sys, threading, time, datetime as dt
 from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 from playwright.sync_api import sync_playwright
@@ -430,6 +430,7 @@ def publish(rows, frames, meta, final=False):
 
 # ---------- 메인 ----------
 def main():
+    pub_th = None
     with sync_playwright() as pw:
         br = pw.chromium.launch(channel="chrome", headless=False,
                                 args=["--autoplay-policy=no-user-gesture-required"])
@@ -539,12 +540,17 @@ def main():
                 time.sleep(3)
             n += 1
             first = not getattr(main, "_pub1", False) and len(rows) >= 2 and time.time() - t_start > 300
-            if first or (PUB_EVERY and time.time() - last_pub > PUB_EVERY * 60):
+            if (first or (PUB_EVERY and time.time() - last_pub > PUB_EVERY * 60)) and not (pub_th and pub_th.is_alive()):
                 main._pub1 = True
-                publish(rows, frames, meta)
+                # 중간 저장(사진 고르기·push)은 몇 분 걸린다: 그동안 장면 저장이 멈춰 짧게 나온 상품 사진을 놓쳤다(12-24).
+                # 따로 돌려 방송 장면은 계속 저장한다.
+                pub_th = threading.Thread(target=publish, args=(copy.deepcopy(rows), list(frames), dict(meta)), daemon=True)
+                pub_th.start()
                 last_pub = time.time()
             time.sleep(max(0, STEP - (time.time() - t0)))
         br.close()
+    if pub_th:
+        pub_th.join()
     publish(rows, frames, meta, final=True)
     (WORK / "status.txt").write_text(f"상품 {len(rows)}개")
 
