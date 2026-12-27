@@ -237,12 +237,14 @@ def skill_rows(page):
             elif lc and lc["name"] == c["name"]:
                 lc["price"] = c["price"] or lc["price"]
                 lc["code"] = lc["code"] or c["code"]
-            elif last and any(cd["name"] == c["name"] for cd in last["cards"]):
-                cd = next(cd for cd in last["cards"] if cd["name"] == c["name"])
+            elif last and any(cd["name"] == c["name"] and cd["code"] == c["code"] for cd in last["cards"]):
+                cd = next(cd for cd in last["cards"] if cd["name"] == c["name"] and cd["code"] == c["code"])
                 cd["price"] = cd["price"] or c["price"]   # 같은 줄의 앞 카드가 번갈아 다시 뜸: 새 카드 줄을 만들지 않는다(PC 스킬과 같게)
             elif lc and c["code"] and c["code"] == lc["code"] and not lc["price"] and len(last["cards"]) > 1:
                 lc.update(c)   # 가격 없이 잠깐 뜬 중간 카드가 같은 상품번호로 바로 바뀜: 중간 카드는 줄을 만들지 않는다(PC 스킬과 같게)
-            elif lc and t - last["ts"] < 300 and ((c["code"] and c["code"] == lc["code"]) or same_item(lc["name"], c["name"])):
+            elif lc and t - lc.get("ts", last["ts"]) < 900 and ((c["code"] and c["code"] == lc["code"]) or same_item(lc["name"], c["name"])) \
+                    and not (c["price"] and c["price"] == lc["price"] and not (c["code"] and c["code"] == lc["code"])):
+                # 묶음·가격만 바뀐 같은 상품 카드는 한 행. 이름이 다른데 가격이 같으면 맛·색·사이즈만 다른 다른 상품(바나나/요거트)
                 last["cards"].append(dict(c))
             elif lc and t - lc.get("ts", last["ts"]) < 90 and not any(cd["price"] for cd in last["cards"]):
                 last["cards"].append(dict(c))   # 가격도 못 띄우고 곧바로 넘어간 카드는 다음 카드와 한 줄(PC 스킬과 같게)
@@ -293,8 +295,19 @@ def clip_good(paths):
     return {p: cache[p] for p in paths}
 
 
+OPT = re.compile(r"[가-힣A-Za-z]*(?:색|맛|향)(?![가-힣])|\d+\s*호|\b[A-Z]{2,4}\b|\d+\s*(?:ml|g|kg|L)\b")
+
+
+def opts(n):
+    """색·맛·향·호수·용량 같은 옵션 표시(PC 스킬: 옵션이 다른 카드는 다른 상품)"""
+    return {re.sub(r"\s+", "", o) for o in OPT.findall(n)}
+
+
 def same_item(a, b):
     """가격 없이 먼저 뜬 카드와 이름을 조금 바꿔 다시 뜬 카드가 같은 상품인지(앞부분이 충분히 같으면)"""
+    oa, ob = opts(a), opts(b)
+    if oa and ob and oa != ob:
+        return False
     # 묶음 수량(1박스/3개입/2봉지…)과 '=' 뒤 설명은 빼고 비교(PC 스킬: 묶음만 다른 카드는 한 상품)
     a, b = (re.sub(r"\d+\s*(박스|개입|개|봉지|봉|병|팩|포|세트|통|입)|=.*|\s+", "", x.split("★")[0]) for x in (a, b))
     n = 0
