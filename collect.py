@@ -229,6 +229,7 @@ def skill_rows(page):
         for c in e["items"]:
             if not c["name"]:
                 continue
+            c["ts"] = t
             last = rows[-1] if rows else None
             lc = last["cards"][-1] if last else None
             if lc and lc["name"] == c["name"] and c["price"] and lc["price"] and c["price"] != lc["price"]:
@@ -236,9 +237,14 @@ def skill_rows(page):
             elif lc and lc["name"] == c["name"]:
                 lc["price"] = c["price"] or lc["price"]
                 lc["code"] = lc["code"] or c["code"]
+            elif last and any(cd["name"] == c["name"] for cd in last["cards"]):
+                cd = next(cd for cd in last["cards"] if cd["name"] == c["name"])
+                cd["price"] = cd["price"] or c["price"]   # 같은 줄의 앞 카드가 번갈아 다시 뜸: 새 카드 줄을 만들지 않는다(PC 스킬과 같게)
+            elif lc and c["code"] and c["code"] == lc["code"] and not lc["price"] and len(last["cards"]) > 1:
+                lc.update(c)   # 가격 없이 잠깐 뜬 중간 카드가 같은 상품번호로 바로 바뀜: 중간 카드는 줄을 만들지 않는다(PC 스킬과 같게)
             elif lc and t - last["ts"] < 300 and ((c["code"] and c["code"] == lc["code"]) or same_item(lc["name"], c["name"])):
                 last["cards"].append(dict(c))
-            elif lc and t - last["ts"] < 90 and not any(cd["price"] for cd in last["cards"]):
+            elif lc and t - lc.get("ts", last["ts"]) < 90 and not any(cd["price"] for cd in last["cards"]):
                 last["cards"].append(dict(c))   # 가격도 못 띄우고 곧바로 넘어간 카드는 다음 카드와 한 줄(PC 스킬과 같게)
             elif any(cd["name"] == c["name"] for r in rows for cd in r["cards"]):
                 # 지나간 카드가 다시 뜸(몇 시간 뒤라도): 새 줄 대신 처음 줄에, 가격이 다르면 카드 한 줄 추가(PC 스킬과 같게)
@@ -289,7 +295,8 @@ def clip_good(paths):
 
 def same_item(a, b):
     """가격 없이 먼저 뜬 카드와 이름을 조금 바꿔 다시 뜬 카드가 같은 상품인지(앞부분이 충분히 같으면)"""
-    a, b = (re.sub(r"\s+", "", x.split("★")[0]) for x in (a, b))
+    # 묶음 수량(1박스/3개입/2봉지…)과 '=' 뒤 설명은 빼고 비교(PC 스킬: 묶음만 다른 카드는 한 상품)
+    a, b = (re.sub(r"\d+\s*(박스|개입|개|봉지|봉|병|팩|포|세트|통|입)|=.*|\s+", "", x.split("★")[0]) for x in (a, b))
     n = 0
     while n < min(len(a), len(b)) and a[n] == b[n]:
         n += 1
