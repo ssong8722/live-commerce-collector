@@ -10,7 +10,7 @@ env: PLATFORM(grip|moru|clickmate), URL(선택), MAX_MINUTES(기본 330),
      WAIT_MINUTES(방송 대기, 기본 30), HOST(목록에 쓸 방송자 이름, 기본 '미친특가'),
      PUBLISH_EVERY(분, 기본 30; 0이면 중간 저장 안 함), PUBLISH_CMD(중간·최종 저장 때 실행할 명령)
 """
-import base64, copy, csv, io, json, os, re, subprocess, sys, threading, time, datetime as dt
+import base64, copy, csv, difflib, io, json, os, re, subprocess, sys, threading, time, datetime as dt
 from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 from playwright.sync_api import sync_playwright
@@ -255,6 +255,20 @@ def skill_rows(page):
                     r0["cards"].append(dict(c))
             else:
                 rows.append({"ts": t, "cards": [dict(c)]})
+    # 이웃한 두 행에 같은 카드가 있으면(가격 없던 카드가 다른 카드 뒤에 가격 달고 다시 뜸) 한 행으로(15분 안)
+    i = 1
+    while i < len(rows):
+        a, b = rows[i - 1], rows[i]
+        if b["ts"] - a["ts"] < 900 and {(c["name"], c["code"]) for c in a["cards"]} & {(c["name"], c["code"]) for c in b["cards"]}:
+            for c in b["cards"]:
+                o = next((x for x in a["cards"] if (x["name"], x["code"]) == (c["name"], c["code"])), None)
+                if o and not o["price"]:
+                    o["price"] = c["price"]
+                elif not o or (c["price"] and c["price"] != o["price"]):
+                    a["cards"].append(c)
+            del rows[i]
+        else:
+            i += 1
     return rows
 
 
@@ -310,10 +324,12 @@ def same_item(a, b):
         return False
     # 묶음 수량(1박스/3개입/2봉지…)과 '=' 뒤 설명은 빼고 비교(PC 스킬: 묶음만 다른 카드는 한 상품)
     a, b = (re.sub(r"\d+\s*(박스|개입|개|봉지|봉|병|팩|포|세트|통|입)|=.*|\s+", "", x.split("★")[0]) for x in (a, b))
-    n = 0
-    while n < min(len(a), len(b)) and a[n] == b[n]:
+    n, m = 0, min(len(a), len(b))
+    while n < m and a[n] == b[n]:
         n += 1
-    return n >= 6 and n >= 0.85 * min(len(a), len(b))
+    if n >= min(6, m) and n >= 0.85 * m:          # 앞부분이 같음(짧은 이름 '마운엑스'도)
+        return True
+    return m >= 5 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85   # 한두 글자 오타(빼빼쥬스/빼빼주스)
 
 
 def sharp(img):
