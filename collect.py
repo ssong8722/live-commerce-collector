@@ -246,8 +246,14 @@ def skill_rows(page):
                     and not (c["price"] and c["price"] == lc["price"] and not (c["code"] and c["code"] == lc["code"])):
                 # 묶음·가격만 바뀐 같은 상품 카드는 한 행. 이름이 다른데 가격이 같으면 맛·색·사이즈만 다른 다른 상품(바나나/요거트)
                 last["cards"].append(dict(c))
-            elif lc and t - lc.get("ts", last["ts"]) < 90 and not any(cd["price"] for cd in last["cards"]):
+            elif lc and t - lc.get("ts", last["ts"]) < 300 and not any(cd["price"] for cd in last["cards"]):
                 last["cards"].append(dict(c))   # 가격도 못 띄우고 곧바로 넘어간 카드는 다음 카드와 한 줄(PC 스킬과 같게)
+            elif (r0 := next((r for r in rows if t - r["ts"] < 3600 and any(
+                    base(cd["name"]) == base(c["name"]) and not (c["price"] and c["price"] == cd["price"] and cd["name"] != c["name"])
+                    for cd in r["cards"])), None)) and r0 is not last:
+                # 한참 전에 나온 상품이 이름 끝만 바꿔 다시 뜸(기모타이즈 1,900원 → 0원): 그 행에 카드 추가(PC 스킬과 같게)
+                if all((cd["name"], cd["price"]) != (c["name"], c["price"]) for cd in r0["cards"]):
+                    r0["cards"].append(dict(c))
             elif any(cd["name"] == c["name"] for r in rows for cd in r["cards"]):
                 # 지나간 카드가 다시 뜸(몇 시간 뒤라도): 새 줄 대신 처음 줄에, 가격이 다르면 카드 한 줄 추가(PC 스킬과 같게)
                 r0 = next(r for r in rows if any(cd["name"] == c["name"] for cd in r["cards"]))
@@ -315,6 +321,11 @@ OPT = re.compile(r"[가-힣A-Za-z]*(?:색|맛|향)(?![가-힣])|\d+\s*호|\b[A-Z
 def opts(n):
     """색·맛·향·호수·용량 같은 옵션 표시(PC 스킬: 옵션이 다른 카드는 다른 상품)"""
     return {re.sub(r"\s+", "", o) for o in OPT.findall(n)}
+
+
+def base(n):
+    """★ 앞 상품 이름(묶음 수량·띄어쓰기 뺌)"""
+    return re.sub(r"\d+\s*(박스|개입|개|봉지|봉|병|팩|포|세트|통|입)|=.*|\s+", "", n.split("★")[0])
 
 
 def same_item(a, b):
