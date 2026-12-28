@@ -210,14 +210,32 @@ def skill_inject(page):
     page.evaluate("()=>{window.__g2.put=()=>{}}")
 
 
+GRIP_OPEN_JS = """()=>{const G=window.__g2;if(G&&G.tabN&&G.tabN()!=null)return 'open';
+  const b=[...document.querySelectorAll('button,a,div[role=button]')].find(e=>e.textContent.trim()==='상품 보기');
+  if(!b)return 'nobtn';b.click();return 'clicked'}"""
+
+
 def grip_panel_open(page):
-    """그립 라이브: 스킬처럼 '상품 보기'로 판매상품 패널을 열어 둔다(닫히면 다시)."""
-    if PF != "grip" or page.evaluate("()=>window.__g2&&window.__g2.tabN&&window.__g2.tabN()!=null"):
-        return
+    """그립 라이브: 스킬처럼 '상품 보기'로 판매상품 패널을 열어 둔다(닫히면 다시).
+    12-28: Playwright 클릭이 화면 위 덮개에 막혀 조용히 실패하고 패널이 한 번도 안 열린 것으로 보여(상품 1개) 페이지 안에서 직접 누른다.
+    반환: True면 패널이 열려 있음."""
+    if PF != "grip":
+        return True
     try:
-        page.get_by_text("상품 보기", exact=True).first.click(timeout=3000)
+        r = page.evaluate(GRIP_OPEN_JS)
+        if r == "clicked":
+            page.wait_for_timeout(1500)
+            r = page.evaluate(GRIP_OPEN_JS)
+        if r != "open":
+            try:
+                page.get_by_text("상품 보기", exact=True).first.click(timeout=3000, force=True)
+                page.wait_for_timeout(1500)
+                r = page.evaluate(GRIP_OPEN_JS)
+            except Exception:  # noqa
+                pass
+        return r == "open"
     except Exception:  # noqa
-        pass
+        return False
 
 
 def skill_rows(page):
@@ -545,9 +563,15 @@ def main():
                     meta["bstart"] = dt.datetime.fromtimestamp(meta["bstart_ts"], KST).strftime("%H:%M:%S")
                     meta["bstart_src"] = "timer"
                 use_skill = skill_ok()
+                panel_ok = True
                 if use_skill:
                     skill_inject(page)
-                    grip_panel_open(page)
+                    panel_ok = grip_panel_open(page)
+                    if PF == "grip":
+                        n_tab = page.evaluate("()=>window.__g2&&window.__g2.tabN?window.__g2.tabN():null")
+                        if n_tab != meta.get("tabN"):
+                            log("판매상품 패널:", "열림 " + str(n_tab) if panel_ok else "안 열림")
+                            meta["tabN"] = n_tab
                     sr = skill_rows(page)
                     if sr is not None:
                         if len(sr) > len(rows):
@@ -556,7 +580,7 @@ def main():
                     cards = []
                 else:
                     cards = page.evaluate(JS_READ)
-                if not rows and t0 - last_dbg > 600 and n_dbg < 6:
+                if (not rows or (PF == "grip" and use_skill and not panel_ok)) and t0 - last_dbg > 600 and n_dbg < 6:
                     # 상품 카드를 못 읽는 중: 원인을 볼 수 있게 화면과 글자를 남기고, 라이브 입장을 다시 시도
                     last_dbg, n_dbg = t0, n_dbg + 1
                     dump_debug(page, n_dbg)
