@@ -517,8 +517,12 @@ def main():
             d0 = dt.datetime.fromtimestamp(int(t_try), KST)
             meta.update(bstart_ts=d0.timestamp(), bstart=d0.strftime("%H:%M:%S"), bstart_src="seen")
             log("방송 시작 시각(켜진 순간):", meta["bstart"])
-        m_bs = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", BSTART)
+        # '~20:30'처럼 ~가 붙으면 collect.html이 채운 방송 일정 기본값: 켜진 순간을 봤으면 그쪽을 쓴다
+        m_bs = re.fullmatch(r"(~?)([01]?\d|2[0-3]):([0-5]\d)", BSTART)
+        if m_bs and m_bs[1] and waited:
+            m_bs = None
         if m_bs:
+            m_bs = (None, m_bs[2], m_bs[3])
             d0 = dt.datetime.now(KST).replace(hour=int(m_bs[1]), minute=int(m_bs[2]), second=0, microsecond=0)
             if d0.timestamp() - time.time() > 12 * 3600:   # 자정 넘어 시작한 실행이면 전날 시각
                 d0 -= dt.timedelta(days=1)
