@@ -240,6 +240,30 @@ def grip_panel_open(page):
         return False
 
 
+def grip_fill_prices(page, rows):
+    """그립: 가격 없는 카드는 판매상품 패널(이름·가격)로 채운다(스킬 '마감 대조'와 같은 자료)."""
+    if PF != "grip" or not rows:
+        return
+    try:
+        A = page.evaluate("async()=>{const G=window.__g2;if(!G||!G.pscan)return null;const A=await G.pscan();return A&&A.map(a=>[a.name,a.price])}")
+    except Exception:  # noqa
+        return
+    if not A:
+        return
+    pm = {}
+    for n, pr in A:
+        pm.setdefault(re.sub(r"\s+", " ", n).strip(), pr.replace(" ", ""))
+    k = 0
+    for r in rows:
+        for cd in r["cards"]:
+            if not cd["price"]:
+                pr = pm.get(re.sub(r"\s+", " ", cd["name"]).strip())
+                if pr:
+                    cd["price"], k = pr, k + 1
+    if k:
+        log("판매상품 목록으로 가격 채움:", k)
+
+
 def skill_rows(page):
     """스킬 기록(카드가 바뀔 때마다 한 건)을 상품 줄로. 같은 상품 카드는 한 줄에 나란히(사용자 지정)."""
     ev = page.evaluate("""()=>window.__g2?window.__g2.log.map(e=>({ts:e.ts,vt:e.vt,
@@ -269,7 +293,8 @@ def skill_rows(page):
                     and not (c["price"] and c["price"] == lc["price"] and not (c["code"] and c["code"] == lc["code"])):
                 # 묶음·가격만 바뀐 같은 상품 카드는 한 행. 이름이 다른데 가격이 같으면 맛·색·사이즈만 다른 다른 상품(바나나/요거트)
                 last["cards"].append(dict(c))
-            elif lc and t - lc.get("ts", last["ts"]) < 300 and not any(cd["price"] for cd in last["cards"]):
+            elif lc and globals().get("PF") != "grip" and t - lc.get("ts", last["ts"]) < 300 and not any(cd["price"] for cd in last["cards"]):
+                # (그립 제외: 그립 화면 카드는 원래 가격이 없어 이 규칙이 상품 수십 개를 한 줄로 이었다, 12-28)
                 last["cards"].append(dict(c))   # 가격도 못 띄우고 곧바로 넘어간 카드는 다음 카드와 한 줄(PC 스킬과 같게)
             elif (r0 := next((r for r in rows if t - r["ts"] < 3600 and any(
                     base(cd["name"]) == base(c["name"]) and not (c["price"] and c["price"] == cd["price"] and cd["name"] != c["name"])
@@ -592,6 +617,11 @@ def main():
                     panel_ok = grip_panel_open(page)
                     if PF == "grip":
                         n_tab = page.evaluate("()=>window.__g2&&window.__g2.tabN?window.__g2.tabN():null")
+                        if t0 - meta.get("gdiag", 0) > 600:
+                            meta["gdiag"] = t0
+                            log("그립 진단:", page.evaluate("""()=>{const G=window.__g2||{};return JSON.stringify({tab:G.tabN&&G.tabN(),
+                              gpN:G.gpN,base:G.gpK?G.gpK.size:null,panel:(G.log||[]).filter(e=>(e.key||'').startsWith('grip#')).length,
+                              card:(G.log||[]).filter(e=>!(e.key||'').startsWith('grip#')).length,busy:G.gpB||0})}"""))
                         if n_tab != meta.get("tabN"):
                             log("판매상품 패널:", "열림 " + str(n_tab) if panel_ok else "안 열림")
                             meta["tabN"] = n_tab
@@ -688,12 +718,14 @@ def main():
             first = not getattr(main, "_pub1", False) and len(rows) >= 2 and time.time() - t_start > 300
             if (first or (PUB_EVERY and time.time() - last_pub > PUB_EVERY * 60)) and not (pub_th and pub_th.is_alive()):
                 main._pub1 = True
+                grip_fill_prices(page, rows)
                 # 중간 저장(사진 고르기·push)은 몇 분 걸린다: 그동안 장면 저장이 멈춰 짧게 나온 상품 사진을 놓쳤다(12-24).
                 # 따로 돌려 방송 장면은 계속 저장한다.
                 pub_th = threading.Thread(target=publish, args=(copy.deepcopy(rows), list(frames), dict(meta)), daemon=True)
                 pub_th.start()
                 last_pub = time.time()
             time.sleep(max(0, STEP - (time.time() - t0)))
+        grip_fill_prices(page, rows)
         br.close()
     if pub_th:
         pub_th.join()
