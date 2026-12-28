@@ -496,6 +496,26 @@ def publish(rows, frames, meta, final=False):
         subprocess.run(PUB_CMD, shell=True, check=False)
 
 
+def alert(msg):
+    """수집 문제를 바로 알린다(12-28 사용자: 문제 생기면 바로 말해줘). 공개 저장소 이슈로 올려 소유자에게 GitHub 알림(메일·앱)이 가게 한다.
+    공개 저장소라 상품명·사진은 넣지 않고 숫자와 상태만 적는다."""
+    log("경고:", msg)
+    tok, repo, run = os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_RUN_ID")
+    if not (tok and repo):
+        return
+    import urllib.request
+    now = dt.datetime.now(KST).strftime("%m/%d %H:%M")
+    body = {"title": f"[수집 확인 필요] {NAMES[PF]} {now} · {msg}",
+            "body": f"@ssong8722 {NAMES[PF]} 자동 수집에 문제가 있어 보여요.\n\n- {msg}\n- 실행: https://github.com/{repo}/actions/runs/{run}\n\n"
+                    "수집은 계속 돌고 있어요. 확인은 검수용 사이트에서 해 주세요."}
+    try:
+        rq = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues", data=json.dumps(body).encode(),
+                                    headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json"})
+        urllib.request.urlopen(rq, timeout=20).read()
+    except Exception as e:  # noqa
+        log("경고 올리기 실패", type(e).__name__)
+
+
 # ---------- 메인 ----------
 def main():
     pub_th = None
@@ -552,6 +572,7 @@ def main():
         n = 0
         t_start = time.time()
         last_dbg, n_dbg = time.time() - 300, 0
+        panel_ok = True
         # 2) 수집 반복
         while time.time() < stop_at:
             t0 = time.time()
@@ -646,6 +667,22 @@ def main():
                 log("오류", type(e).__name__, str(e)[:200])
                 time.sleep(3)
             n += 1
+            # 초반 점검(12-28: 그립이 1시간 넘게 상품을 못 읽었는데 아무도 몰랐다): 문제면 바로 알림
+            el_min = (time.time() - t_start) / 60
+            if el_min > 12 and "a12" not in meta:
+                meta["a12"] = 1
+                bad = []
+                if len(rows) < 2:
+                    bad.append(f"12분째 상품 {len(rows)}개")
+                if PF == "grip" and not panel_ok:
+                    bad.append("판매상품 패널이 안 열림")
+                if bad:
+                    alert(", ".join(bad))
+            if rows and el_min > 15:
+                gap = (time.time() - max(cd.get("ts", r["ts"]) for r in rows for cd in r["cards"])) / 60
+                if gap > 40 and meta.get("a_gap") != len(rows):
+                    meta["a_gap"] = len(rows)
+                    alert(f"{int(gap)}분째 새 상품 없음(지금까지 {len(rows)}개)")
             first = not getattr(main, "_pub1", False) and len(rows) >= 2 and time.time() - t_start > 300
             if (first or (PUB_EVERY and time.time() - last_pub > PUB_EVERY * 60)) and not (pub_th and pub_th.is_alive()):
                 main._pub1 = True
