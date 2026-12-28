@@ -572,6 +572,19 @@ def main():
                         if n_tab != meta.get("tabN"):
                             log("판매상품 패널:", "열림 " + str(n_tab) if panel_ok else "안 열림")
                             meta["tabN"] = n_tab
+                    if PF == "grip" and panel_ok and not meta.get("base_done"):
+                        # 방송 중간에 시작하면 패널에 이미 있던 상품은 스킬이 기준선으로 삼아 기록하지 않는다 →
+                        # 그 상품들을 '수집 전에 소개됨' 기록으로 넣는다(시각·사진은 정확하지 않음, 검수에서 처리)
+                        nb = page.evaluate("""()=>{const G=window.__g2;if(!G||!G.gpK)return null;if(G.baseDone)return 0;G.baseDone=1;
+                          if(G.log.some(e=>e.key&&e.key.startsWith('grip#')))return 0;
+                          const A=(G.prows||[]).slice().reverse(),ts=Date.now();
+                          A.forEach((a,i)=>G.log.push({id:'B'+ts+i,ts:ts+i,t:G.hm(ts),vt:null,host:G.host(),path:location.pathname,
+                            title:document.title,key:'grip#'+a.name+'|'+a.price+'#B'+i,before:true,items:[{name:a.name,price:a.price,badge:''}]}));
+                          G.save();return A.length}""")
+                        if nb is not None:
+                            meta["base_done"] = True
+                            if nb:
+                                log("수집 전에 이미 올라온 판매상품:", nb)
                     sr = skill_rows(page)
                     if sr is not None:
                         if len(sr) > len(rows):
