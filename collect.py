@@ -31,6 +31,9 @@ WAIT_MIN = float(os.environ.get("WAIT_MINUTES") or 30)
 TOTAL_MIN = float(os.environ.get("TOTAL_MINUTES") or 340)
 T_BEGIN = time.time()
 HOST = os.environ.get("HOST", "").strip() or "미친특가"
+# 방송 시작 시각(HH:MM, collect.html에서 넣음). 화면에 경과 타이머가 없는 클릭메이트·그립의 영상 시간 계산용(스킬과 같음).
+# 타이머가 있는 모루라이브는 타이머 값이 이긴다. 수집을 시작한 시각을 방송 시작으로 쓰지 않는다.
+BSTART = os.environ.get("BSTART", "").strip()
 PUB_EVERY = float(os.environ.get("PUBLISH_EVERY") or 30)
 PUB_CMD = os.environ.get("PUBLISH_CMD", "")
 STEP = 2.0          # 장면 저장 간격(초)
@@ -506,6 +509,13 @@ def main():
         log("방송 열림:", page.url, st.get("title"))
         page.evaluate("()=>document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})")
         meta = {"url": page.url}
+        m_bs = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", BSTART)
+        if m_bs:
+            d0 = dt.datetime.now(KST).replace(hour=int(m_bs[1]), minute=int(m_bs[2]), second=0, microsecond=0)
+            if d0.timestamp() - time.time() > 12 * 3600:   # 자정 넘어 시작한 실행이면 전날 시각
+                d0 -= dt.timedelta(days=1)
+            meta.update(bstart_ts=d0.timestamp(), bstart=d0.strftime("%H:%M:%S"), bstart_src="input")
+            log("방송 시작 시각(입력):", meta["bstart"])
         rows, frames = [], []
         stall_since, last_t, last_pub = None, -1, time.time()
         stop_at = min(time.time() + MAX_MIN * 60, T_BEGIN + TOTAL_MIN * 60)
@@ -517,10 +527,11 @@ def main():
             t0 = time.time()
             try:
                 st = page.evaluate(JS_STATE)
-                if st["timer"] and "bstart_ts" not in meta:
+                if st["timer"] and meta.get("bstart_src") != "timer":
                     h, m_, s = map(int, st["timer"].split(":"))
                     meta["bstart_ts"] = t0 - (h * 3600 + m_ * 60 + s)
                     meta["bstart"] = dt.datetime.fromtimestamp(meta["bstart_ts"], KST).strftime("%H:%M:%S")
+                    meta["bstart_src"] = "timer"
                 use_skill = skill_ok()
                 if use_skill:
                     skill_inject(page)

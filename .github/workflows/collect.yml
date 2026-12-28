@@ -23,6 +23,10 @@ on:
         description: "목록에 쓸 방송자 이름"
         required: false
         default: "미친특가"
+      bstart:
+        description: "방송 시작 시각 HH:MM (타이머 없는 클릭메이트·그립 영상 시간용, 비워도 됨)"
+        required: false
+        default: ""
       replay:
         description: "재생 시험(비워 두면 실제 방송). 비공개 저장소 tools/replay/<이름>.json의 이름"
         required: false
@@ -105,6 +109,7 @@ jobs:
           URL: ${{ env.LOCAL_URL || inputs.url }}
           MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
           HOST: ${{ inputs.host || '미친특가' }}
+          BSTART: ${{ inputs.bstart }}
           PUBLISH_CMD: bash publish.sh
         run: xvfb-run -a -s "-screen 0 1280x900x24" python collect.py "$WORK"
       - name: final publish
