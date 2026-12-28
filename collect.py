@@ -488,7 +488,9 @@ def main():
                            timezone_id="Asia/Seoul")
         # 1) 방송 기다리기
         deadline = time.time() + WAIT_MIN * 60
+        waited = False     # 방송 전부터 기다렸으면 켜진 순간을 방송 시작 시각으로 쓴다(타이머 없는 클릭메이트·그립)
         while True:
+            t_try = time.time()
             try:
                 page.goto(URL, wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(8000)
@@ -505,10 +507,16 @@ def main():
                 (WORK / "status.txt").write_text("방송 없음")
                 return
             log("방송 대기 중…", page.url)
-            time.sleep(50)
+            waited = True
+            time.sleep(20)
         log("방송 열림:", page.url, st.get("title"))
         page.evaluate("()=>document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})")
         meta = {"url": page.url}
+        if waited:
+            # 마지막으로 '아직 안 켜짐'을 본 뒤 다시 연 사이(약 35초 안)에 켜졌다. 다시 열기 시작한 시각을 쓴다. 입력한 시각·화면 타이머가 있으면 그쪽이 이긴다.
+            d0 = dt.datetime.fromtimestamp(int(t_try), KST)
+            meta.update(bstart_ts=d0.timestamp(), bstart=d0.strftime("%H:%M:%S"), bstart_src="seen")
+            log("방송 시작 시각(켜진 순간):", meta["bstart"])
         m_bs = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", BSTART)
         if m_bs:
             d0 = dt.datetime.now(KST).replace(hour=int(m_bs[1]), minute=int(m_bs[2]), second=0, microsecond=0)
