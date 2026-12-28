@@ -106,7 +106,9 @@ JS_STATE = r"""() => {
   const m = [...document.querySelectorAll('span,div,p,time')]
      .find(x => !x.children.length && /^\d{1,2}:\d{2}:\d{2}$/.test(x.textContent.trim()));
   return {video: !!v, t: v ? v.currentTime : -1, w: v ? v.videoWidth : 0,
-          ended: /라이브가 종료|방송이 종료|종료된 (라이브|방송)|LIVE ENDED/.test(body),
+          // 그립은 끝나면 '라이브 종료' 제목 + 다른 셀러 추천 영상이 재생돼 영상 멈춤으로는 못 잡는다(12-28: 01시 종료 뒤 3시간 더 돎)
+          ended: /라이브가 종료|방송이 종료|종료된 (라이브|방송)|LIVE ENDED/.test(body)
+             || [...document.querySelectorAll('div,span,p,h1,h2,h3')].some(e => !e.children.length && e.textContent.trim() === '라이브 종료'),
           timer: m ? m.textContent.trim() : '', title: document.title};
 }"""
 
