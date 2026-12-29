@@ -45,6 +45,13 @@ START = dt.datetime.now(KST)
 DATE = START.strftime("%Y%m%d")
 FR = WORK / "frames"
 FR.mkdir(parents=True, exist_ok=True)
+BK = WORK / "backup"          # 30초마다 작은 화면 백업(카드 기록이 실패해도 사진·시각을 찾을 수 있게, 12-29)
+BK.mkdir(parents=True, exist_ok=True)
+BK_EVERY = 30
+os.environ.setdefault("BACKUP_DATE", DATE)
+if os.environ.get("GITHUB_ENV"):
+    with open(os.environ["GITHUB_ENV"], "a") as _f:
+        _f.write(f"BACKUP_DATE={DATE}\n")   # 뒤 단계(화면 백업)가 같은 브랜치 이름을 쓰게
 
 
 def log(*a):
@@ -516,11 +523,14 @@ def build(rows, frames, meta):
 
 def publish(rows, frames, meta, final=False):
     if not rows:
+        subprocess.run(["bash", str(Path(__file__).with_name("backup_frames.sh"))], check=False)
         return
     n = build(rows, frames, meta)
     log(f"{'최종' if final else '중간'} 저장: 상품 {n}개")
     if PUB_CMD:
         subprocess.run(PUB_CMD, shell=True, check=False)
+    # 화면 백업도 중간 저장 때마다 올린다(작업이 중간에 끊겨도 그때까지는 남게)
+    subprocess.run(["bash", str(Path(__file__).with_name("backup_frames.sh"))], check=False)
 
 
 def alert(msg):
@@ -679,6 +689,11 @@ def main():
                 if p.exists():
                     im = Image.open(p)
                     frames.append((t0, str(p), sharp(im), thumb(im)))
+                    if t0 - meta.get("bk", 0) >= BK_EVERY:
+                        meta["bk"] = t0
+                        b = im.convert("RGB")
+                        b.thumbnail((480, 860))
+                        b.save(BK / (dt.datetime.fromtimestamp(t0, KST).strftime("%H%M%S") + ".jpg"), "JPEG", quality=70)
                 # 끝났는지
                 if st["ended"]:
                     log("방송 종료 문구 확인")

@@ -117,6 +117,9 @@ jobs:
       - name: final publish
         if: always() && env.SKIP != '1'
         run: bash publish.sh
+      - name: 방송 화면 백업 올리기(비공개)
+        if: always() && env.SKIP != '1'
+        run: bash backup_frames.sh
       - name: keep a copy (private)
         if: always() && env.SKIP != '1'
         run: bash keep_copy.sh
