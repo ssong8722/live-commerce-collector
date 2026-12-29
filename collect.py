@@ -45,9 +45,9 @@ START = dt.datetime.now(KST)
 DATE = START.strftime("%Y%m%d")
 FR = WORK / "frames"
 FR.mkdir(parents=True, exist_ok=True)
-BK = WORK / "backup"          # 30초마다 작은 화면 백업(카드 기록이 실패해도 사진·시각을 찾을 수 있게, 12-29)
+BK = WORK / "backup"          # 10초마다 작은 화면 백업(카드 기록이 실패해도 사진·시각을 찾을 수 있게, 12-29)
 BK.mkdir(parents=True, exist_ok=True)
-BK_EVERY = 30
+BK_EVERY = 10
 os.environ.setdefault("BACKUP_DATE", DATE)
 if os.environ.get("GITHUB_ENV"):
     with open(os.environ["GITHUB_ENV"], "a") as _f:
