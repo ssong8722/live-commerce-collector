@@ -281,7 +281,7 @@ def skill_rows(page):
     for e in ev:
         t = e["ts"] / 1000
         for c in e["items"]:
-            if not c["name"]:
+            if not c["name"] or re.search(r"합배송|합배창|추가 결제시 함께 담아", c["name"]):   # 합배송 카드는 상품이 아니다(스킬과 같게)
                 continue
             c["ts"] = t
             last = rows[-1] if rows else None
