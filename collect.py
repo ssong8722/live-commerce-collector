@@ -448,6 +448,10 @@ def build(rows, frames, meta):
         # 앞 상품 장면이 섞이지 않게: 카드 전 구간은 앞 카드와의 간격 40%까지만(최대 PRE초)
         prev = rows[i - 1]["ts"] if i else r["ts"] - PRE
         a = max(r["ts"] - PRE, r["ts"] - 0.4 * (r["ts"] - prev))
+        if globals().get("PF") == "grip":
+            # 그립은 판매자가 상품을 소개한 뒤에 판매상품 목록에 올린다(12/29 시험: 미스트를 3분 먼저 보여 줌)
+            # → 앞 카드 뒤부터(최대 10분 전) 후보를 고르게 뽑고, 방송 뒤 검수에서 맞는 장면만 남긴다
+            a = max(prev + 5, r["ts"] - 600) if i else r["ts"] - 600
         b = min(end - min(15, 0.3 * (end - r["ts"])), r["ts"] + SPAN)
         cand = [f for f in frames if a <= f[0] <= b]
         sc = {id(f): busy(f[3], bg) for f in cand} if bg is not None else {}
