@@ -10,6 +10,7 @@ env: PLATFORM(grip|moru|clickmate), URL(선택), MAX_MINUTES(기본 330),
      WAIT_MINUTES(방송 대기, 기본 30), HOST(목록에 쓸 방송자 이름, 기본 '미친특가'),
      PUBLISH_EVERY(분, 기본 30; 0이면 중간 저장 안 함), PUBLISH_CMD(중간·최종 저장 때 실행할 명령)
 """
+from urllib.parse import urlparse
 import base64, copy, csv, difflib, io, json, os, re, subprocess, sys, threading, time, datetime as dt
 from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter, ImageStat
@@ -589,6 +590,7 @@ def main():
             waited = True
             time.sleep(20)
         log("방송 열림:", page.url, st.get("title"))
+        meta["path0"] = urlparse(page.url).path
         page.evaluate("()=>document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})")
         meta = {"url": page.url}
         if waited:
@@ -702,6 +704,14 @@ def main():
                 if st["ended"]:
                     log("방송 종료 문구 확인")
                     break
+                # 모루라이브는 끝나면 종료 창 없이 홈(/live → /)으로 넘어가기도 한다(12/30: 종료 뒤 30분 넘게 더 돎)
+                if rows and urlparse(page.url).path != meta.get("path0", urlparse(page.url).path):
+                    moved = meta.setdefault("moved", t0)
+                    if t0 - moved > 60:
+                        log("방송 주소를 벗어남:", urlparse(page.url).path, "→ 종료로 판단")
+                        break
+                else:
+                    meta.pop("moved", None)
                 if st["t"] == last_t or not st["video"]:
                     stall_since = stall_since or t0
                     if t0 - stall_since > 300:
