@@ -590,9 +590,9 @@ def main():
             waited = True
             time.sleep(20)
         log("방송 열림:", page.url, st.get("title"))
-        meta["path0"] = urlparse(page.url).path
         page.evaluate("()=>document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})")
         meta = {"url": page.url}
+        meta["path0"] = urlparse(page.url).path
         if waited:
             # 마지막으로 '아직 안 켜짐'을 본 뒤 다시 연 사이(약 35초 안)에 켜졌다. 다시 열기 시작한 시각을 쓴다. 입력한 시각·화면 타이머가 있으면 그쪽이 이긴다.
             d0 = dt.datetime.fromtimestamp(int(t_try), KST)
