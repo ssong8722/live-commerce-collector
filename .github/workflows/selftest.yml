@@ -32,7 +32,9 @@ jobs:
             && echo "SKILL_DIR=$RUNNER_TEMP/arc/skill/live-commerce-capture/scripts" >> $GITHUB_ENV \
             || echo "스킬 못 받음"
       - name: 가짜 방송으로 수집 시험
-        run: python selftest.py
+        run: |
+          which ffmpeg || { sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; }
+          python selftest.py
       - name: 실패 알림
         if: failure()
         env:
