@@ -1,0 +1,42 @@
+name: selftest
+# 수집기 자체 시험(12-31): 고친 수집기가 시작하자마자 죽어 실제 방송을 놓친 일이 있었다.
+# 수집기 파일을 고쳐 올릴 때마다, 그리고 방송 있는 날 저녁 전에 가짜 방송으로 처음부터 끝까지 돌려 본다. 실패하면 이슈로 바로 알린다.
+on:
+  push:
+    branches: [main]
+    paths: ["collect.py", "selftest.py", "*.sh", ".github/workflows/*.yml"]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 8 * * 0,1,3,4"   # 일·월·수·목 17:17 KST(방송 전, GitHub 예약은 늦을 수 있음)
+permissions:
+  contents: read
+  issues: write
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright pillow numpy onnxruntime && python -m playwright install --with-deps chrome
+      - name: 스킬 기록 장치 받기(실제 수집과 같게)
+        env:
+          ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse \
+            -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$ARCHIVE_TOKEN" | base64 -w0)" \
+            https://github.com/ssong8722/live-commerce-archive "$RUNNER_TEMP/arc" \
+            && git -C "$RUNNER_TEMP/arc" sparse-checkout set --no-cone /skill/live-commerce-capture/scripts/ \
+            && echo "SKILL_DIR=$RUNNER_TEMP/arc/skill/live-commerce-capture/scripts" >> $GITHUB_ENV \
+            || echo "스킬 못 받음"
+      - name: 가짜 방송으로 수집 시험
+        run: python selftest.py
+      - name: 실패 알림
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/issues -f title="[수집기 시험 실패] $(TZ=Asia/Seoul date '+%m/%d %H:%M')" \
+            -f body="@ssong8722 수집기 자체 시험이 실패했어요. 이대로 수집하면 멈출 수 있어요. ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" || true

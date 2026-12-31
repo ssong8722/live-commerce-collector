@@ -562,8 +562,8 @@ def alert(msg):
 def main():
     pub_th = None
     with sync_playwright() as pw:
-        br = pw.chromium.launch(channel="chrome", headless=False,
-                                args=["--autoplay-policy=no-user-gesture-required"])
+        br = pw.chromium.launch(channel=os.environ.get("CHROME_CHANNEL", "chrome") or None, executable_path=os.environ.get("CHROME_PATH") or None, headless=False,  # 자체 시험은 CHROME_CHANNEL= 로 기본 chromium
+                                args=["--autoplay-policy=no-user-gesture-required"] + ([os.environ["CHROME_ARGS"]] if os.environ.get("CHROME_ARGS") else []))
         page = br.new_page(viewport={"width": 1280, "height": 900}, locale="ko-KR",
                            timezone_id="Asia/Seoul")
         # 1) 방송 기다리기
